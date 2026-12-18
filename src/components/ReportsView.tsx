@@ -404,17 +404,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const isCancelled = (_status?: string, courierStatus?: string, deliveryStatus?: string) => {
-    const colL = getColumnLCourierStatus(courierStatus, _status, deliveryStatus);
-    if (colL === 'cancel') return true;
-    if (colL === 'delivery' || colL === 'partial') return false;
-    return isOrderStatusCancelled(_status);
+    return getColumnLCourierStatus(courierStatus, _status, deliveryStatus) === 'cancel';
   };
 
   const isPartial = (_status?: string, courierStatus?: string, deliveryStatus?: string) => {
-    const colL = getColumnLCourierStatus(courierStatus, _status, deliveryStatus);
-    if (colL === 'partial') return true;
-    const s = String(_status || '').toLowerCase().trim();
-    return s.includes('partial') || s.includes('আংশিক');
+    return getColumnLCourierStatus(courierStatus, _status, deliveryStatus) === 'partial';
   };
 
   // Quantity counts confirmed orders' exact quantity (updates dynamically when quantity is increased/decreased in Orders tab)
@@ -491,6 +485,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
 
     const totalLead = sourceOrders.length;
+    let totalOrderCancel = 0;
     let totalConfirm = 0;
     let totalDelivery = 0;
     let totalPending = 0;
@@ -501,12 +496,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     let totalAmount = 0;
 
     sourceOrders.forEach((o) => {
+      const orderCancelled = isOrderStatusCancelled(o.status);
       const confirmed = isConfirmed(o.status, o.courierStatus, o.deliveryStatus);
       const delivered = isDelivered(o.status, o.courierStatus, o.deliveryStatus);
       const pending = isPending(o.status, o.courierStatus, o.deliveryStatus);
       const partial = isPartial(o.status, o.courierStatus, o.deliveryStatus);
       const cancelled = isCancelled(o.status, o.courierStatus, o.deliveryStatus);
 
+      if (orderCancelled) totalOrderCancel++;
       if (confirmed) totalConfirm++;
       if (delivered) totalDelivery++;
       else if (pending) totalPending++;
@@ -525,6 +522,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
     return {
       totalLead,
+      totalOrderCancel,
       totalConfirm,
       confirmRate: totalLead > 0 ? `${((totalConfirm / totalLead) * 100).toFixed(1)}%` : '0.0%',
       totalCompleted,
@@ -563,6 +561,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       [key: string]: {
         name: string;
         lead: number;
+        orderCancel: number;
         confirm: number;
         delivery: number;
         partial: number;
@@ -584,6 +583,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         sourceMap[mapKey] = {
           name: cleanName,
           lead: 0,
+          orderCancel: 0,
           confirm: 0,
           delivery: 0,
           partial: 0,
@@ -593,6 +593,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         };
       }
       sourceMap[mapKey].lead += 1;
+      if (isOrderStatusCancelled(o.status)) sourceMap[mapKey].orderCancel += 1;
       if (isConfirmed(o.status, o.courierStatus, o.deliveryStatus)) sourceMap[mapKey].confirm += 1;
       if (isDelivered(o.status, o.courierStatus, o.deliveryStatus)) sourceMap[mapKey].delivery += 1;
       if (isPartial(o.status, o.courierStatus, o.deliveryStatus)) sourceMap[mapKey].partial += 1;
@@ -661,6 +662,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     // Compute stats
     let prodStats = {
       lead: 0,
+      orderCancel: 0,
       confirm: 0,
       confirmRate: '0.0%',
       completeRate: '0.0%',
@@ -678,6 +680,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
     const targetOrders = dateFilter !== 'all' ? relatedDateOrders : allRelatedOrders;
     const lead = targetOrders.length;
+    let orderCancel = 0;
     let confirm = 0;
     let delivery = 0;
     let pending = 0;
@@ -688,12 +691,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     let amount = 0;
 
     targetOrders.forEach((o) => {
+      const isOrdOrderCancelled = isOrderStatusCancelled(o.status);
       const isOrdConfirmed = isConfirmed(o.status, o.courierStatus, o.deliveryStatus);
       const isOrdDelivered = isDelivered(o.status, o.courierStatus, o.deliveryStatus);
       const isOrdPending = isPending(o.status, o.courierStatus, o.deliveryStatus);
       const isOrdPartial = isPartial(o.status, o.courierStatus, o.deliveryStatus);
       const isOrdCancelled = isCancelled(o.status, o.courierStatus, o.deliveryStatus);
 
+      if (isOrdOrderCancelled) orderCancel++;
       if (isOrdConfirmed) confirm++;
       if (isOrdDelivered) delivery++;
       else if (isOrdPending) pending++;
@@ -712,6 +717,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
     prodStats = {
       lead,
+      orderCancel,
       confirm,
       confirmRate: lead > 0 ? `${((confirm / lead) * 100).toFixed(1)}%` : '0.0%',
       completeRate,
@@ -731,6 +737,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const sourcesList: {
       name: string;
       lead: number;
+      orderCancel: number;
       confirm: number;
       confirmRate: string;
       delivery: number;
@@ -761,6 +768,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       Object.values(map).forEach(({ displayName, orders: ords }) => {
         const sLead = ords.length;
         if (sLead === 0) return;
+        const sOrderCan = ords.filter((o) => isOrderStatusCancelled(o.status)).length;
         const sConfirm = ords.filter((o) => isConfirmed(o.status, o.courierStatus, o.deliveryStatus)).length;
         const sDel = ords.filter((o) => isDelivered(o.status, o.courierStatus, o.deliveryStatus)).length;
         const sCan = ords.filter((o) => isCancelled(o.status, o.courierStatus, o.deliveryStatus)).length;
@@ -772,6 +780,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         sourcesList.push({
           name: displayName,
           lead: sLead,
+          orderCancel: sOrderCan,
           confirm: sConfirm,
           confirmRate: sLead > 0 ? `${((sConfirm / sLead) * 100).toFixed(1)}%` : '0.0%',
           delivery: sDel,
@@ -795,11 +804,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             (o) => normalizeOrderSource(o.source).toLowerCase() === s.sourceName.toLowerCase().trim()
           );
           const sAmt = sOrders.reduce((sum, o) => sum + (o.amount || o.total || 0), 0);
+          const sOrderCan = sOrders.filter((o) => isOrderStatusCancelled(o.status)).length;
           const sCan = sOrders.filter((o) => isCancelled(o.status, o.courierStatus, o.deliveryStatus)).length;
 
           sourcesList.push({
             name: s.sourceName,
             lead: s.lead,
+            orderCancel: sOrderCan,
             confirm: s.confirm,
             confirmRate: s.confirmRate || (s.lead > 0 ? `${((s.confirm / s.lead) * 100).toFixed(1)}%` : '0.0%'),
             delivery: s.delivery,
@@ -1314,8 +1325,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
             </div>
             <div className="mt-2">
-              <div className="text-xl sm:text-2xl font-black text-blue-400 tracking-tight font-mono">
-                {aggregatedStats.totalLead} <span className="text-xs font-semibold text-gray-400">টি</span>
+              <div className="text-xl sm:text-2xl font-black text-blue-400 tracking-tight font-mono flex items-baseline gap-1.5 flex-wrap">
+                <span>
+                  {aggregatedStats.totalLead} <span className="text-xs font-semibold text-gray-400">টি</span>
+                </span>
+                <span className="text-xs font-semibold text-rose-300/90" title="অর্ডার ক্যান্সেল">
+                  (ক্যান্সেল: {aggregatedStats.totalOrderCancel})
+                </span>
               </div>
               <div className="text-[11px] text-gray-400 mt-1 truncate">
                 কনফার্ম: <strong className="text-blue-300">{cleanRate(aggregatedStats.confirmRate)}</strong>
@@ -1588,6 +1604,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               return {
                 name: srcName,
                 lead: found?.lead || 0,
+                orderCancel: found?.orderCancel || 0,
                 confirm: found?.confirm || 0,
                 confirmRate: found?.confirmRate || '0.0%',
                 delivery: found?.delivery || 0,
@@ -1748,7 +1765,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </span>
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-[11px] font-bold">
-                        লিড / অর্ডার: {prodStats.lead} টি
+                        লিড / অর্ডার: {prodStats.lead} টি <span className="text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-pink-500/15 text-pink-300 border border-pink-500/30 font-mono text-[11px] font-bold">
                         কনফার্ম: {prodStats.confirm} টি
@@ -1766,7 +1783,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
                       <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
                       <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.lead} <span className="text-[10px] font-normal text-blue-300/80">(100%)</span>
+                        {prodStats.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
                       </span>
                     </div>
 
@@ -1874,7 +1891,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
                               <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
                               <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
-                                {src.lead} <span className="text-[10px] font-normal text-blue-300/80">({src.sharePercent})</span>
+                                {src.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {src.orderCancel})</span>
                               </span>
                             </div>
 
@@ -1950,7 +1967,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       {detailSourceOrders.map((ord, idx) => {
                         const ordConf = isConfirmed(ord.status, ord.courierStatus, ord.deliveryStatus);
                         const ordDel = isDelivered(ord.status, ord.courierStatus, ord.deliveryStatus);
-                        const ordCan = isCancelled(ord.status, ord.courierStatus, ord.deliveryStatus);
+                        const ordCan = isCancelled(ord.status, ord.courierStatus, ord.deliveryStatus) || isOrderStatusCancelled(ord.status);
                         return (
                           <div
                             key={`${ord.id}-${idx}`}
@@ -2277,7 +2294,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         <div className="bg-[#141824] border border-[#20283c] group-hover:border-blue-500/30 rounded-lg py-1 px-1.5 text-center flex flex-col justify-center transition-all min-h-[42px]">
                           <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
                           <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
-                            {prodStats.lead} <span className="text-[10px] font-normal text-blue-300/80">(100%)</span>
+                            {prodStats.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
                           </span>
                         </div>
 
@@ -2349,6 +2366,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           return {
             name: srcName,
             lead: 0,
+            orderCancel: 0,
             confirm: 0,
             delivery: 0,
             partial: 0,
@@ -2409,6 +2427,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   matchesProductName(o, prod.productName)
                 );
                 const lead = matchingProdOrders.length;
+                const orderCancel = matchingProdOrders.filter((o) =>
+                  isOrderStatusCancelled(o.status)
+                ).length;
                 const confirm = matchingProdOrders.filter((o) =>
                   isConfirmed(o.status, o.courierStatus, o.deliveryStatus)
                 ).length;
@@ -2436,6 +2457,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   id: prod.id,
                   name: prod.productName,
                   lead,
+                  orderCancel,
                   confirm,
                   confirmRate: lead > 0 ? `${((confirm / lead) * 100).toFixed(1)}%` : '0.0%',
                   delivery,
@@ -2452,6 +2474,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           : [];
 
         const totalLeadsAllSources = sourceAnalytics.reduce((sum, s) => sum + s.lead, 0);
+        const totalOrderCancelAllSources = sourceAnalytics.reduce((sum, s) => sum + s.orderCancel, 0);
         const totalConfirmAllSources = visibleSources.reduce((sum, s) => sum + s.confirm, 0);
         const totalDeliveryAllSources = visibleSources.reduce((sum, s) => sum + s.delivery, 0);
         const totalQuantityAllSources = visibleSources.reduce((sum, s) => sum + s.quantity, 0);
@@ -2563,47 +2586,59 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <strong className="text-white">
                       {activeSelectedSourceObj ? activeSelectedSourceObj.lead : totalLeadsAllSources}
                     </strong>{' '}
-                    টি
+                    টি{' '}
+                    <span className="text-rose-300/90">
+                      (ক্যান্সেল: {activeSelectedSourceObj ? activeSelectedSourceObj.orderCancel : totalOrderCancelAllSources})
+                    </span>
                   </span>
                 </div>
 
                 {activeSelectedSourceObj ? (
                   <div className="space-y-4">
-                    {/* Selected Source 6/7 Core Metric Cards */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
-                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2.5 text-center">
+                    {/* Selected Source 7 Core Metric Cards */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
+                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2 text-center">
                         <span className="text-[10px] text-gray-400 block">লিড / অর্ডার</span>
-                        <span className="text-base font-black text-blue-400 font-mono">
-                          {activeSelectedSourceObj.lead}
+                        <span className="text-sm sm:text-base font-black text-blue-400 font-mono whitespace-nowrap">
+                          {activeSelectedSourceObj.lead}{' '}
+                          <span className="text-[10px] font-normal text-rose-300/90">
+                            (ক্যান্সেল: {activeSelectedSourceObj.orderCancel})
+                          </span>
                         </span>
                       </div>
-                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2.5 text-center">
+                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2 text-center">
                         <span className="text-[10px] text-gray-400 block">কনফার্ম</span>
-                        <span className="text-base font-black text-pink-400 font-mono">
+                        <span className="text-sm sm:text-base font-black text-pink-400 font-mono">
                           {activeSelectedSourceObj.confirm}
                         </span>
                       </div>
-                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2.5 text-center">
+                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2 text-center">
                         <span className="text-[10px] text-gray-400 block">ডেলিভারি</span>
-                        <span className="text-base font-black text-emerald-400 font-mono">
+                        <span className="text-sm sm:text-base font-black text-emerald-400 font-mono">
                           {activeSelectedSourceObj.delivery}
                         </span>
                       </div>
-                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2.5 text-center">
+                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2 text-center">
                         <span className="text-[10px] text-gray-400 block">পেন্ডিং</span>
-                        <span className="text-base font-black text-amber-400 font-mono">
+                        <span className="text-sm sm:text-base font-black text-amber-400 font-mono">
                           {activeSelectedSourceObj.pending}
                         </span>
                       </div>
-                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2.5 text-center">
+                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2 text-center">
+                        <span className="text-[10px] text-gray-400 block">পার্শিয়াল</span>
+                        <span className="text-sm sm:text-base font-black text-orange-400 font-mono">
+                          {activeSelectedSourceObj.partial}
+                        </span>
+                      </div>
+                      <div className="bg-[#0e1119] border border-[#1d2538] rounded-xl p-2 text-center">
                         <span className="text-[10px] text-gray-400 block">কোয়ান্টিটি</span>
-                        <span className="text-base font-black text-cyan-300 font-mono">
+                        <span className="text-sm sm:text-base font-black text-cyan-300 font-mono">
                           {activeSelectedSourceObj.quantity}
                         </span>
                       </div>
-                      <div className="bg-rose-500/15 border border-rose-500/30 rounded-xl p-2.5 text-center">
+                      <div className="bg-rose-500/15 border border-rose-500/30 rounded-xl p-2 text-center col-span-2 sm:col-span-1">
                         <span className="text-[10px] text-rose-300 block">ক্যান্সেল</span>
-                        <span className="text-base font-black text-rose-200 font-mono">
+                        <span className="text-sm sm:text-base font-black text-rose-200 font-mono">
                           {activeSelectedSourceObj.cancel}
                         </span>
                       </div>
@@ -2663,14 +2698,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                     </span>
                                     <div className="flex items-center gap-1.5 text-[10px] font-mono shrink-0">
                                       <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-bold">
-                                        {pRow.lead} লিড
+                                        {pRow.lead} লিড <span className="text-rose-300/90">(ক্যান্সেল: {pRow.orderCancel})</span>
                                       </span>
                                       <span className="px-2 py-0.5 rounded bg-pink-500/15 text-pink-300 border border-pink-500/30 font-bold">
                                         {pRow.confirm} কনফার্ম ({pRow.confirmRate})
                                       </span>
                                     </div>
                                   </div>
-                                  <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
+                                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[10px] font-mono">
                                     <div className="bg-[#121622] border border-[#1c2336] rounded px-2 py-1 flex items-center justify-between">
                                       <span className="text-gray-400">ডেলিভারি:</span>
                                       <strong className="text-emerald-400">{pRow.delivery}</strong>
@@ -2680,10 +2715,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                       <strong className="text-amber-400">{pRow.pending}</strong>
                                     </div>
                                     <div className="bg-[#121622] border border-[#1c2336] rounded px-2 py-1 flex items-center justify-between">
+                                      <span className="text-gray-400">পার্শিয়াল:</span>
+                                      <strong className="text-orange-400">{pRow.partial}</strong>
+                                    </div>
+                                    <div className="bg-[#121622] border border-[#1c2336] rounded px-2 py-1 flex items-center justify-between">
                                       <span className="text-gray-400">কোয়া:</span>
                                       <strong className="text-cyan-300">{pRow.quantity}</strong>
                                     </div>
-                                    <div className="bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1 flex items-center justify-between">
+                                    <div className="bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1 flex items-center justify-between col-span-2 sm:col-span-1">
                                       <span className="text-rose-300">ক্যান্সেল:</span>
                                       <strong className="text-rose-200">{pRow.cancel}</strong>
                                     </div>
@@ -2707,7 +2746,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               {selectedSourceOrders.map((ord, idx) => {
                                 const ordConf = isConfirmed(ord.status, ord.courierStatus, ord.deliveryStatus);
                                 const ordDel = isDelivered(ord.status, ord.courierStatus, ord.deliveryStatus);
-                                const ordCan = isCancelled(ord.status, ord.courierStatus, ord.deliveryStatus);
+                                const ordCan = isCancelled(ord.status, ord.courierStatus, ord.deliveryStatus) || isOrderStatusCancelled(ord.status);
                                 return (
                                   <div
                                     key={`${ord.id}-${idx}`}
@@ -2822,50 +2861,51 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             </div>
                             <div className="text-xs font-bold text-gray-200 shrink-0 font-mono flex items-center gap-1.5">
                               <span>
-                                লিড: <strong className="text-white">{src.lead}</strong> টি
+                                লিড: <strong className="text-white">{src.lead}</strong> টি{' '}
+                                <span className="text-[10px] font-normal text-rose-300/90">
+                                  (ক্যান্সেল: {src.orderCancel})
+                                </span>
                               </span>
                               <ChevronRight className="w-3.5 h-3.5 text-pink-400" />
                             </div>
                           </div>
 
-                          {/* 5 Core Metrics Grid: Lead | Confirm | Delivery (Courier) | Quantity | Cancel */}
-                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[11px] pt-2 border-t border-[#181d2c]">
-                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex items-center justify-between">
-                              <span className="text-gray-400">লিড:</span>
-                              <span className="text-blue-400 font-bold font-mono">{src.lead}</span>
+                          {/* 7 Core Metrics Grid: Lead | Confirm | Delivery | Pending | Partial | Quantity | Cancel */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 text-[11px] pt-2 border-t border-[#181d2c]">
+                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center">
+                              <span className="text-[10px] text-gray-400">লিড</span>
+                              <span className="text-blue-400 font-bold font-mono whitespace-nowrap">
+                                {src.lead}{' '}
+                                <span className="text-[9.5px] font-normal text-rose-300/90">
+                                  (ক্যান্সেল: {src.orderCancel})
+                                </span>
+                              </span>
                             </div>
-                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex items-center justify-between">
-                              <span className="text-gray-400">কনফার্ম:</span>
-                              <span className="text-purple-300 font-bold font-mono">{src.confirm}</span>
+                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center">
+                              <span className="text-[10px] text-gray-400">কনফার্ম</span>
+                              <span className="text-pink-400 font-bold font-mono">{src.confirm}</span>
                             </div>
-                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex items-center justify-between">
-                              <span className="text-gray-400">ডেলিভারি:</span>
+                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center">
+                              <span className="text-[10px] text-gray-400">ডেলিভারি</span>
                               <span className="text-emerald-400 font-bold font-mono">{src.delivery}</span>
                             </div>
-                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex items-center justify-between">
-                              <span className="text-gray-400">কোয়ান্টিটি:</span>
+                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center">
+                              <span className="text-[10px] text-gray-400">পেন্ডিং</span>
+                              <span className="text-amber-400 font-bold font-mono">{src.pending}</span>
+                            </div>
+                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center">
+                              <span className="text-[10px] text-gray-400">পার্শিয়াল</span>
+                              <span className="text-orange-400 font-bold font-mono">{src.partial}</span>
+                            </div>
+                            <div className="bg-[#121622] border border-[#1d2436] rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center">
+                              <span className="text-[10px] text-gray-400">কোয়ান্টিটি</span>
                               <span className="text-cyan-300 font-bold font-mono">{src.quantity}</span>
                             </div>
-                            <div className="bg-rose-500/15 border border-rose-500/30 rounded-lg px-2 py-1 flex items-center justify-between col-span-2 sm:col-span-1">
-                              <span className="text-rose-300">ক্যান্সেল:</span>
+                            <div className="bg-rose-500/15 border border-rose-500/30 rounded-lg px-2 py-1 flex flex-col items-center justify-center text-center col-span-2 sm:col-span-1">
+                              <span className="text-[10px] text-rose-300">ক্যান্সেল</span>
                               <span className="text-rose-200 font-bold font-mono">{src.cancel}</span>
                             </div>
                           </div>
-
-                          {(src.pending > 0 || src.partial > 0) && (
-                            <div className="flex items-center gap-3 mt-1.5 text-[10px] text-gray-400 font-mono">
-                              {src.pending > 0 && (
-                                <span>
-                                  কুরিয়ার পেন্ডিং: <strong className="text-amber-300">{src.pending}</strong>
-                                </span>
-                              )}
-                              {src.partial > 0 && (
-                                <span>
-                                  পার্শিয়াল: <strong className="text-orange-300">{src.partial}</strong>
-                                </span>
-                              )}
-                            </div>
-                          )}
                         </div>
                       );
                     })}

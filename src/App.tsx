@@ -79,6 +79,7 @@ import {
   setSelectedCourier,
   toPluginCourierKey,
   isPluginSendCourier,
+  parsePluginCourierCompositeKey,
   pluginSyncInvoiceMap,
   pluginAutoHub,
   getPluginSites,
@@ -1525,7 +1526,10 @@ export default function App() {
           try {
             const cr = await pluginGetCourierOrders();
             const sigOf = (l: Order[]) => l.map((o) => `${o.rowIndex}:${o.courierStatus}:${o.trackingCode}`).join(',');
-            const sig = sigOf(cr.readyToDelivery) + '|' + sigOf(cr.todayEntry);
+            const cSig = (cr.couriers || [])
+              .map((c) => `${c.siteId || ''}:${c.key}:${c.label}:${c.ready}`)
+              .join(',');
+            const sig = sigOf(cr.readyToDelivery) + '|' + sigOf(cr.todayEntry) + '|' + cSig;
             if (sig !== courierSigRef.current) {
               courierSigRef.current = sig;
               await refreshPluginCourierTab();
@@ -2408,6 +2412,24 @@ export default function App() {
       getSelectedCourier() ||
       'steadfast'
     ).trim();
+
+    const parsed = parsePluginCourierCompositeKey(key);
+    if (parsed.isPluginScoped) {
+      const pluginCourier =
+        pluginCourierTab?.couriers?.find(
+          (c) =>
+            (!parsed.siteId || c.siteId === parsed.siteId) &&
+            c.key.toLowerCase() === parsed.courierKey.toLowerCase()
+        ) ||
+        pluginCourierTab?.couriers?.find(
+          (c) => c.key.toLowerCase() === parsed.courierKey.toLowerCase()
+        );
+      const label = pluginCourier?.label || parsed.courierKey;
+      const pluginKey = key;
+      const viaPlugin = isPluginMode();
+      return { key, saved: undefined, pluginCourier, label, pluginKey, viaPlugin };
+    }
+
     const saved = savedCouriers.find(
       (c) =>
         c.id.toLowerCase() === key.toLowerCase() ||
@@ -2419,9 +2441,9 @@ export default function App() {
     const label = saved?.name || pluginCourier?.label || key;
     // key the WooCommerce plugin understands (steadfast | pathao | redx | carrybee)
     const pluginKey = toPluginCourierKey(saved ? saved.id : key, saved?.provider);
-    // In plugin mode, Steadfast / Pathao / RedX are sent BY THE PLUGIN (it holds the API keys, marks the
-    // order in WooCommerce and knows the invoice). The app's own /api server is only a fallback for others.
-    const viaPlugin = isPluginMode() && isPluginSendCourier(pluginKey);
+    const hasAppCreds = Boolean(saved && hasCourierCredentials(saved));
+    // In plugin mode, Steadfast / Pathao / RedX are sent BY THE PLUGIN when no explicit app override is selected.
+    const viaPlugin = isPluginMode() && !hasAppCreds && isPluginSendCourier(pluginKey);
     return { key, saved, pluginCourier, label, pluginKey, viaPlugin };
   };
 
@@ -2582,10 +2604,9 @@ export default function App() {
           rowIndex: targetRow,
         });
         showToast(
-          `⚠️ ${courierLabel}-এ পাঠাতে অ্যাপের কুরিয়ার সেটিংসে API কোড সেভ করুন (প্লাগইন শুধু Steadfast, Pathao, RedX পাঠায়)`,
+          `⚠️ ${courierLabel}-এ পাঠাতে ওয়েবসাইটের প্লাগইনে কুরিয়ার API কোড সেভ করুন`,
           'error'
         );
-        if (savedCourier) openCourierSettings(savedCourier.id);
         return false;
       }
 
@@ -2848,10 +2869,9 @@ export default function App() {
           });
         });
         showToast(
-          `⚠️ ${courierLabel}-এ পাঠাতে অ্যাপের কুরিয়ার সেটিংসে API কোড সেভ করুন (প্লাগইন শুধু Steadfast, Pathao, RedX পাঠায়)`,
+          `⚠️ ${courierLabel}-এ পাঠাতে ওয়েবসাইটের প্লাগইনে কুরিয়ার API কোড সেভ করুন`,
           'error'
         );
-        if (savedCourier) openCourierSettings(savedCourier.id);
         return;
       }
 
@@ -3823,7 +3843,6 @@ export default function App() {
               courierHistoryMap={courierHistoryMap}
               onCheckCourierHistory={handleCheckCourierHistory}
               savedCouriers={savedCouriers}
-              onOpenCourierSettings={openCourierSettings}
             />
           )}
 

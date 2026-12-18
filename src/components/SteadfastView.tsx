@@ -14,7 +14,6 @@ import {
   ChevronDown,
   ChevronRight,
   Loader2,
-  Settings2,
   X,
 } from 'lucide-react';
 import { Order, Product } from '../types';
@@ -28,10 +27,14 @@ import {
   normalizePhoneKey,
   getSelectedCourier,
   setSelectedCourier,
+  getActivePluginSites,
+  normalizeSiteUrl,
+  toPluginCourierKey,
+  PLUGIN_SITES_CHANGED_EVENT,
+  PluginSiteConfig,
 } from '../services/plugin';
 import {
   SavedCourierConfig,
-  DEFAULT_COURIER_CONFIGS,
   hasCourierCredentials,
 } from '../services/couriers';
 import {
@@ -446,6 +449,17 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideFilterMenus);
   }, []);
 
+  const [activeSites, setActiveSites] = useState<PluginSiteConfig[]>(() => getActivePluginSites());
+
+  useEffect(() => {
+    const syncSitesAndCouriers = () => {
+      setActiveSites(getActivePluginSites());
+      refreshPluginCourierLists();
+    };
+    window.addEventListener(PLUGIN_SITES_CHANGED_EVENT, syncSitesAndCouriers);
+    return () => window.removeEventListener(PLUGIN_SITES_CHANGED_EVENT, syncSitesAndCouriers);
+  }, []);
+
   // Keep stable ref to onSyncSheet to prevent infinite re-render loops
   const onSyncSheetRef = useRef(onSyncSheet);
   useEffect(() => {
@@ -655,54 +669,123 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
     return evaluatedOrders;
   }, [activeSubTab, unenteredOrders, todayEntryOrders, excludedOrders, evaluatedOrders]);
 
-  // Unified Couriers list (Saved App Couriers + Plugin Couriers + Built-in Steadfast/Carrybee/Pathao/RedX)
-  const pluginCourierMap = useMemo(() => {
-    const map = new Map<string, { key: string; label: string; ready: boolean }>();
-    (pluginCourierTab?.couriers || []).forEach((c) => {
-      map.set(c.key.toLowerCase(), c);
-    });
-    return map;
-  }, [pluginCourierTab?.couriers]);
+  interface UnifiedCourierItem {
+    key: string;
+    rawKey: string;
+    name: string;
+    bnLabel?: string;
+    optionLabel: string;
+    displayLabel: string;
+    provider: string;
+    appCourierId?: string;
+    siteId?: string;
+    siteName?: string;
+    isAppSaved: boolean;
+    isPluginReady: boolean;
+    isCustom: boolean;
+  }
 
-  const unifiedCouriers = useMemo(() => {
-    const couriersList =
-      savedCouriers && savedCouriers.length > 0 ? savedCouriers : DEFAULT_COURIER_CONFIGS;
-    const seen = new Set<string>();
-    const items = couriersList.map((c) => {
-      seen.add(c.id.toLowerCase());
-      const pluginMatch =
-        pluginCourierMap.get(c.id.toLowerCase()) ||
-        pluginCourierMap.get(c.provider.toLowerCase());
-      return {
-        key: c.id,
-        name: c.name,
-        bnLabel: c.bnLabel,
-        displayLabel: c.bnLabel ? `${c.name} (${c.bnLabel})` : c.name,
-        provider: c.provider,
-        isAppSaved: hasCourierCredentials(c),
-        isPluginReady: Boolean(pluginMatch?.ready),
-        isCustom: c.provider === 'custom',
-      };
-    });
+  interface CourierOptionGroup {
+    id: string;
+    label: string;
+    items: UnifiedCourierItem[];
+  }
 
-    (pluginCourierTab?.couriers || []).forEach((pc) => {
-      if (!seen.has(pc.key.toLowerCase())) {
-        seen.add(pc.key.toLowerCase());
-        items.push({
-          key: pc.key,
-          name: pc.label || pc.key,
-          bnLabel: undefined,
-          displayLabel: pc.label || pc.key,
-          provider: 'custom',
-          isAppSaved: false,
-          isPluginReady: Boolean(pc.ready),
-          isCustom: false,
+  const getSiteDisplayLabel = (site: PluginSiteConfig): string => {
+    const customName = String(site.name || '').trim();
+    if (customName) return customName;
+    try {
+      return new URL(normalizeSiteUrl(site.url)).hostname.replace(/^www\./i, '') || site.url;
+    } catch {
+      return site.url || site.id;
+    }
+  };
+
+  // Build connected couriers ONLY, grouped serially by connected websites + app-saved couriers with credentials
+  const { unifiedCouriers, courierOptionGroups } = useMemo(() => {
+    const groups: CourierOptionGroup[] = [];
+    const flat: UnifiedCourierItem[] = [];
+    const multiSite = activeSites.length > 1;
+
+    // 1. Connected Plugin Couriers in exact connected website serial order
+    if (activeSites.length > 0) {
+      const siteCouriersList = pluginCourierTab?.siteCouriers;
+      const flatPluginCouriers = pluginCourierTab?.couriers || [];
+
+      activeSites.forEach((site, idx) => {
+        const siteGroup = siteCouriersList?.find((g) => g.siteId === site.id);
+        const siteList = siteGroup
+          ? siteGroup.couriers
+          : flatPluginCouriers.filter(
+              (c) => c.siteId === site.id || (!c.siteId && idx === 0)
+            );
+        const readyList = siteList.filter((c) => c.ready);
+        if (readyList.length === 0) return;
+
+        const siteLabel = siteGroup?.siteName || getSiteDisplayLabel(site);
+        const siteItems: UnifiedCourierItem[] = readyList.map((pc) => {
+          const courierName = (pc.label || pc.key).trim();
+          const provider = (pc.provider || toPluginCourierKey(pc.key, courierName)).toLowerCase();
+          const scopedKey = `plugin:${site.id}::${pc.key}`;
+          const formatted = multiSite ? `${courierName} (${siteLabel})` : courierName;
+          return {
+            key: scopedKey,
+            rawKey: pc.key,
+            name: courierName,
+            optionLabel: formatted,
+            displayLabel: formatted,
+            provider,
+            appCourierId: toPluginCourierKey(pc.key, courierName),
+            siteId: site.id,
+            siteName: siteLabel,
+            isAppSaved: false,
+            isPluginReady: true,
+            isCustom: provider === 'custom',
+          };
         });
-      }
-    });
 
-    return items;
-  }, [savedCouriers, pluginCourierMap, pluginCourierTab?.couriers]);
+        groups.push({
+          id: `site-${site.id}`,
+          label: siteLabel,
+          items: siteItems,
+        });
+        flat.push(...siteItems);
+      });
+    }
+
+    // 2. Only in non-plugin mode: fallback to app-saved couriers with credentials
+    if (activeSites.length === 0) {
+      const appSavedWithCreds = (savedCouriers || []).filter(
+        (c) => c.enabled !== false && hasCourierCredentials(c)
+      );
+      if (appSavedWithCreds.length > 0) {
+        const appItems: UnifiedCourierItem[] = appSavedWithCreds.map((c) => {
+          const formatted = c.bnLabel ? `${c.name} (${c.bnLabel})` : c.name;
+          return {
+            key: c.id,
+            rawKey: c.id,
+            name: c.name,
+            bnLabel: c.bnLabel,
+            optionLabel: formatted,
+            displayLabel: formatted,
+            provider: c.provider,
+            appCourierId: c.id,
+            isAppSaved: true,
+            isPluginReady: false,
+            isCustom: c.provider === 'custom',
+          };
+        });
+        groups.push({
+          id: 'app-saved',
+          label: 'অ্যাপে সেভ করা কুরিয়ার',
+          items: appItems,
+        });
+        flat.push(...appItems);
+      }
+    }
+
+    return { unifiedCouriers: flat, courierOptionGroups: groups };
+  }, [activeSites, pluginCourierTab?.siteCouriers, pluginCourierTab?.couriers, savedCouriers]);
 
   // Resolve which courier an order was sent to (for Today Entry Courier Filter & badge)
   const resolveOrderCourier = useMemo(() => {
@@ -727,32 +810,41 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
         );
       });
 
+      // Prefer matching couriers belonging to the order's own site first
+      const orderedPool = order.pluginSiteId
+        ? [
+            ...unifiedCouriers.filter((c) => c.siteId === order.pluginSiteId),
+            ...unifiedCouriers.filter((c) => c.siteId !== order.pluginSiteId),
+          ]
+        : unifiedCouriers;
+
       for (const cand of candidates) {
         const candLow = cand.toLowerCase();
-        const exact = unifiedCouriers.find(
+        const exact = orderedPool.find(
           (c) =>
+            c.rawKey.toLowerCase() === candLow ||
             c.key.toLowerCase() === candLow ||
             c.provider.toLowerCase() === candLow ||
             c.name.toLowerCase() === candLow
         );
         if (exact) {
           return {
-            key: exact.key.toLowerCase(),
+            key: exact.rawKey.toLowerCase(),
             label: exact.name,
-            themeKey: (exact.provider || exact.key).toLowerCase(),
+            themeKey: (exact.provider || exact.rawKey).toLowerCase(),
           };
         }
-        const partial = unifiedCouriers.find(
+        const partial = orderedPool.find(
           (c) =>
-            candLow.includes(c.key.toLowerCase()) ||
+            candLow.includes(c.rawKey.toLowerCase()) ||
             candLow.includes(c.name.toLowerCase()) ||
             (c.provider !== 'custom' && candLow.includes(c.provider.toLowerCase()))
         );
         if (partial) {
           return {
-            key: partial.key.toLowerCase(),
+            key: partial.rawKey.toLowerCase(),
             label: partial.name,
-            themeKey: (partial.provider || partial.key).toLowerCase(),
+            themeKey: (partial.provider || partial.rawKey).toLowerCase(),
           };
         }
         return {
@@ -762,11 +854,11 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
         };
       }
 
-      const steadfastEntry = unifiedCouriers.find(
-        (c) => c.key.toLowerCase() === 'steadfast' || c.provider.toLowerCase() === 'steadfast'
+      const steadfastEntry = orderedPool.find(
+        (c) => c.rawKey.toLowerCase() === 'steadfast' || c.provider.toLowerCase() === 'steadfast'
       );
       return {
-        key: steadfastEntry ? steadfastEntry.key.toLowerCase() : 'steadfast',
+        key: steadfastEntry ? steadfastEntry.rawKey.toLowerCase() : 'steadfast',
         label: steadfastEntry?.name || 'Steadfast',
         themeKey: 'steadfast',
       };
@@ -777,12 +869,12 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
   const todayCourierTabs = useMemo(() => {
     const map = new Map<string, { id: string; label: string; themeKey: string }>();
     unifiedCouriers.forEach((c) => {
-      const k = c.key.toLowerCase();
+      const k = (c.rawKey || c.key).toLowerCase();
       if (!map.has(k)) {
         map.set(k, {
           id: k,
           label: c.name,
-          themeKey: (c.provider || c.key).toLowerCase(),
+          themeKey: (c.provider || c.rawKey || c.key).toLowerCase(),
         });
       }
     });
@@ -966,9 +1058,11 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
 
   const [courierKey, setCourierKey] = useState(getSelectedCourier);
   const activeCourier =
-    unifiedCouriers.find((c) => c.key === courierKey) || unifiedCouriers[0];
+    unifiedCouriers.find((c) => c.key === courierKey) ||
+    unifiedCouriers.find((c) => c.rawKey.toLowerCase() === courierKey.toLowerCase()) ||
+    unifiedCouriers[0];
   const isActiveCourierConnected = Boolean(
-    activeCourier?.isAppSaved || activeCourier?.isPluginReady
+    activeCourier && (activeCourier.isAppSaved || activeCourier.isPluginReady)
   );
 
   const activeCourierTheme = useMemo(() => {
@@ -1172,32 +1266,29 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
                 <span>পাঠানোর কুরিয়ার:</span>
               </span>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <select
-                  value={activeCourier?.key || 'steadfast'}
+                  value={activeCourier?.key || ''}
                   onChange={(e) => selectCourier(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#151721] text-gray-100 border border-[#262938] font-semibold text-xs focus:outline-none focus:border-purple-500 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#151721] text-gray-100 border border-[#262938] font-semibold text-xs focus:outline-none focus:border-purple-500 cursor-pointer max-w-[260px] sm:max-w-[360px] truncate"
                 >
-                  {unifiedCouriers.map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.displayLabel}
-                      {activeFilterInvoice ? ` (${activeFilterInvoice})` : ''}
-                      {c.isAppSaved || c.isPluginReady ? ' ✓' : ''}
+                  {courierOptionGroups.length === 0 ? (
+                    <option value="" disabled>
+                      কোনো কুরিয়ার কানেক্টেড নেই
                     </option>
-                  ))}
+                  ) : (
+                    courierOptionGroups.map((group) => (
+                      <optgroup key={group.id} label={group.label}>
+                        {group.items.map((c) => (
+                          <option key={c.key} value={c.key}>
+                            {c.optionLabel}
+                            {activeFilterInvoice ? ` (${activeFilterInvoice})` : ''} ✓
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))
+                  )}
                 </select>
-
-                {onOpenCourierSettings && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCourierSettings(activeCourier?.key)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#151721] hover:bg-[#1d2030] text-purple-300 border border-purple-500/30 text-[11px] font-semibold transition-colors cursor-pointer"
-                    title="Steadfast, Carrybee, Pathao, RedX বা কাস্টম কুরিয়ারের কোড সেভ করুন"
-                  >
-                    <Settings2 className="w-3.5 h-3.5" />
-                    <span>কোড সেভ</span>
-                  </button>
-                )}
               </div>
             </div>
           )}

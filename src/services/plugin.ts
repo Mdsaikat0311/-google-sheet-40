@@ -164,13 +164,39 @@ export const toPluginCourierKey = (key?: string, provider?: string): string => {
   return hit || k || 'steadfast';
 };
 
-export const isPluginSendCourier = (key?: string, provider?: string): boolean =>
-  PLUGIN_SEND_COURIERS.includes(toPluginCourierKey(key, provider));
+export const isPluginSendCourier = (key?: string, provider?: string): boolean => {
+  const raw = String(key || '').trim();
+  if (raw.startsWith('plugin:')) return true;
+  return PLUGIN_SEND_COURIERS.includes(toPluginCourierKey(key, provider));
+};
+
+export const parsePluginCourierCompositeKey = (
+  rawKey?: string
+): { isPluginScoped: boolean; siteId?: string; courierKey: string } => {
+  const s = String(rawKey || '').trim();
+  if (s.startsWith('plugin:')) {
+    const rest = s.slice('plugin:'.length);
+    const sep = rest.indexOf('::');
+    if (sep >= 0) {
+      return {
+        isPluginScoped: true,
+        siteId: rest.slice(0, sep).trim() || undefined,
+        courierKey: rest.slice(sep + 2).trim() || 'steadfast',
+      };
+    }
+    return { isPluginScoped: true, courierKey: rest.trim() || 'steadfast' };
+  }
+  return { isPluginScoped: false, courierKey: s };
+};
 
 export interface CourierOption {
   key: string;
   label: string;
   ready: boolean;
+  provider?: string;
+  siteId?: string;
+  siteName?: string;
+  siteUrl?: string;
 }
 
 let lastPluginError = '';
@@ -1238,13 +1264,22 @@ export const pluginSendSteadfast = async (
   let combinedErrors: string[] = [];
   const updatedOrders: Order[] = [];
   let lastRes: any = { success: true };
-  const activeCourierKey = toPluginCourierKey(courierKey || getSelectedCourier() || 'steadfast');
+  const parsedChoice = parsePluginCourierCompositeKey(courierKey || getSelectedCourier() || 'steadfast');
+  const rawChosenCourierKey = parsedChoice.courierKey || 'steadfast';
+  const targetSiteId = parsedChoice.siteId;
 
   const groups = getCustomProductGroups();
   await pluginSyncInvoiceMap(groups);
 
   for (const { site, ids, byWooId } of bySite.values()) {
     try {
+      // Preserve exact custom/multi-account key (e.g. steadfast_2) for its owning site;
+      // for a different site in a multi-site batch, fall back to the provider key unless no scope was set.
+      const siteCourierKey =
+        !targetSiteId || site.id === targetSiteId
+          ? rawChosenCourierKey
+          : toPluginCourierKey(rawChosenCourierKey);
+
       const invoicesById: Record<string, string> = {};
       const recipientNamesById: Record<string, string> = {};
       const uniqueInvoices = new Set<string>();
@@ -1273,7 +1308,7 @@ export const pluginSendSteadfast = async (
         'POST',
         {
           ids,
-          courier: activeCourierKey,
+          courier: siteCourierKey,
           ...(singleInvoice ? { invoice: singleInvoice } : {}),
           ...(Object.keys(invoicesById).length > 0 ? { invoices: invoicesById } : {}),
           ...(Object.keys(recipientNamesById).length > 0
@@ -1497,32 +1532,243 @@ export const pluginDeleteCourierData = async (
   return { success: true, order: normalized };
 };
 
+export interface SiteCourierGroup {
+  siteId: string;
+  siteName: string;
+  siteUrl: string;
+  couriers: CourierOption[];
+}
+
 export interface CourierTabResult {
   fromPluginEndpoint: boolean;
   readyToDelivery: Order[];
   todayEntry: Order[];
   couriers?: CourierOption[];
+  siteCouriers?: SiteCourierGroup[];
 }
+
+const getSiteCourierGroupLabel = (site: PluginSiteConfig): string => {
+  const name = String(site.name || '').trim();
+  if (name) return name;
+  try {
+    return new URL(normalizeSiteUrl(site.url)).hostname.replace(/^www\./i, '') || site.url;
+  } catch {
+    return site.url || site.id;
+  }
+};
+
+const isFalseLike = (v: any): boolean =>
+  v === false || v === 0 || v === '0' || String(v).trim().toLowerCase() === 'false';
+
+const isTrueLike = (v: any): boolean =>
+  v === true || v === 1 || v === '1' || String(v).trim().toLowerCase() === 'true';
+
+const hasNonEmptySavedCredentials = (item: any): { hasCredFields: boolean; valid: boolean } => {
+  const sources = [item, item?.credentials].filter((x) => x && typeof x === 'object');
+  const credKeys = [
+    'api_key',
+    'apiKey',
+    'secret_key',
+    'secretKey',
+    'client_id',
+    'clientId',
+    'client_secret',
+    'clientSecret',
+    'client_context',
+    'clientContext',
+    'access_token',
+    'accessToken',
+    'api_token',
+    'apiToken',
+    'token',
+    'username',
+    'password',
+    'webhook_url',
+    'webhookUrl',
+    'custom_code',
+    'customCode',
+  ];
+
+  let hasCredFields = false;
+  let anyNonEmpty = false;
+  const pick = (...names: string[]): string | undefined => {
+    for (const src of sources) {
+      for (const n of names) {
+        if (src[n] !== undefined) {
+          hasCredFields = true;
+          const val = String(src[n] ?? '').trim();
+          if (val) anyNonEmpty = true;
+          return val;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const apiKey = pick('api_key', 'apiKey');
+  const secretKey = pick('secret_key', 'secretKey');
+  const clientId = pick('client_id', 'clientId');
+  const clientSecret = pick('client_secret', 'clientSecret');
+  const accessToken = pick('access_token', 'accessToken', 'api_token', 'apiToken', 'token');
+  const username = pick('username');
+  const password = pick('password');
+  const webhookUrl = pick('webhook_url', 'webhookUrl');
+  const customCode = pick('custom_code', 'customCode');
+
+  // Scan remaining keys just to detect if any credKey was set
+  if (!hasCredFields) {
+    for (const src of sources) {
+      for (const k of credKeys) {
+        if (src[k] !== undefined) {
+          hasCredFields = true;
+          if (String(src[k] ?? '').trim()) anyNonEmpty = true;
+        }
+      }
+    }
+  }
+
+  if (!hasCredFields) {
+    return { hasCredFields: false, valid: false };
+  }
+
+  // Validate provider-specific required pairs when those fields are exposed on the item
+  if (apiKey !== undefined && secretKey !== undefined) {
+    return { hasCredFields: true, valid: Boolean(apiKey && secretKey) };
+  }
+  if (clientId !== undefined && clientSecret !== undefined) {
+    if (username !== undefined && password !== undefined) {
+      return { hasCredFields: true, valid: Boolean(clientId && clientSecret && username && password) };
+    }
+    return { hasCredFields: true, valid: Boolean(clientId && clientSecret) };
+  }
+  if (accessToken !== undefined) {
+    return { hasCredFields: true, valid: Boolean(accessToken) };
+  }
+  if (webhookUrl !== undefined || customCode !== undefined) {
+    return { hasCredFields: true, valid: Boolean(webhookUrl || customCode || apiKey) };
+  }
+
+  return { hasCredFields: true, valid: anyNonEmpty };
+};
+
+const isRawCourierReady = (item: any): boolean => {
+  if (!item || typeof item !== 'object') return false;
+
+  // 1. Reject immediately on any explicit negative status
+  const flagKeys = [
+    'ready',
+    'connected',
+    'is_ready',
+    'is_connected',
+    'configured',
+    'has_credentials',
+    'hasCredentials',
+    'has_api',
+    'hasApi',
+    'saved',
+    'is_saved',
+    'isSaved',
+  ];
+  for (const fk of flagKeys) {
+    if (item[fk] !== undefined && isFalseLike(item[fk])) {
+      return false;
+    }
+  }
+  if (item.enabled === false || item.active === false) {
+    return false;
+  }
+
+  // 2. If credential fields are exposed on this courier item, require them to actually be filled
+  const credCheck = hasNonEmptySavedCredentials(item);
+  if (credCheck.hasCredFields) {
+    return credCheck.valid;
+  }
+
+  // 3. Otherwise require an explicit positive readiness / saved-details flag
+  for (const fk of flagKeys) {
+    if (item[fk] !== undefined && isTrueLike(item[fk])) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const extractReadyCouriersForSite = (payloads: any[], site: PluginSiteConfig): CourierOption[] => {
+  const siteName = getSiteCourierGroupLabel(site);
+  const byKey = new Map<string, CourierOption>();
+
+  const pushEntry = (item: any, mapKey?: string) => {
+    if (!item || typeof item !== 'object') return;
+    if (!isRawCourierReady(item)) return;
+    const key = String(
+      item.key ??
+        item.id ??
+        item.slug ??
+        item.courier_key ??
+        item.account_id ??
+        item.code ??
+        mapKey ??
+        ''
+    ).trim();
+    if (!key) return;
+    const label = String(
+      item.label ??
+        item.name ??
+        item.title ??
+        item.account_name ??
+        item.accountName ??
+        item.display_name ??
+        item.displayName ??
+        item.store_name ??
+        key
+    ).trim();
+    const rawProvider = String(
+      item.provider ?? item.type ?? item.courier ?? item.gateway ?? ''
+    )
+      .trim()
+      .toLowerCase();
+    const provider = rawProvider || toPluginCourierKey(key, label);
+    const dedupeKey = key.toLowerCase();
+    if (!byKey.has(dedupeKey)) {
+      byKey.set(dedupeKey, {
+        key,
+        label: label || key,
+        ready: true,
+        provider,
+        siteId: site.id,
+        siteName,
+        siteUrl: site.url,
+      });
+    }
+  };
+
+  payloads.forEach((rawSource) => {
+    if (!rawSource) return;
+    if (Array.isArray(rawSource)) {
+      rawSource.forEach((item) => pushEntry(item));
+    } else if (typeof rawSource === 'object') {
+      Object.entries(rawSource).forEach(([k, v]) => pushEntry(v, k));
+    }
+  });
+
+  return Array.from(byKey.values());
+};
 
 /**
  * Fetch Ready to Delivery & Today Entry lists directly from the WooCommerce plugin's Courier tab.
- * Falls back cleanly if the plugin doesn't expose a separate courier-tab endpoint.
+ * Preserves connected couriers per website in exact site order (including multiple accounts per courier).
  */
 export const pluginGetCourierOrders = async (): Promise<CourierTabResult> => {
   const sites = getActivePluginSites();
   if (sites.length === 0) {
-    return { fromPluginEndpoint: false, readyToDelivery: [], todayEntry: [] };
+    return { fromPluginEndpoint: false, readyToDelivery: [], todayEntry: [], couriers: [], siteCouriers: [] };
   }
 
   const readyAll: Order[] = [];
   const todayAll: Order[] = [];
   let anyMatchedEndpoint = false;
-  const couriers = new Map<string, CourierOption>();
-  const addCouriers = (list: any) => {
-    (Array.isArray(list) ? list : []).forEach((c: CourierOption) => {
-      if (c.ready) couriers.set(c.key, c);
-    });
-  };
+  const couriersBySiteId = new Map<string, CourierOption[]>();
 
   const extractCourierListsFromRes = (res: any, site: PluginSiteConfig) => {
     if (!res || typeof res !== 'object') return null;
@@ -1602,30 +1848,76 @@ export const pluginGetCourierOrders = async (): Promise<CourierTabResult> => {
 
   await Promise.allSettled(
     sites.map(async (site) => {
+      let siteReadyCouriers: CourierOption[] = [];
       try {
         const res = await pluginFetch('courier', 'GET', undefined, site);
-        addCouriers(res?.couriers);
+        siteReadyCouriers = extractReadyCouriersForSite(
+          [
+            res?.couriers,
+            res?.courier_accounts,
+            res?.courierAccounts,
+            res?.sendCouriers,
+            res?.send_couriers,
+            res?.accounts,
+            res?.extra_couriers,
+            res?.custom_couriers,
+            res?.data?.couriers,
+            res?.data?.courier_accounts,
+          ],
+          site
+        );
         const extracted = extractCourierListsFromRes(res, site);
         if (extracted) {
           anyMatchedEndpoint = true;
           readyAll.push(...extracted.ready);
           todayAll.push(...extracted.today);
         }
+        // Fallback to /meta only if /courier had no courier list
+        if (siteReadyCouriers.length === 0) {
+          try {
+            const meta = await pluginFetch('meta', 'GET', undefined, site);
+            siteReadyCouriers = extractReadyCouriersForSite(
+              [meta?.sendCouriers, meta?.couriers, meta?.courier_accounts, meta?.courierAccounts],
+              site
+            );
+          } catch {}
+        }
       } catch {
         // plugin older than 1.9.3: the app builds the lists from all orders
         try {
           const meta = await pluginFetch('meta', 'GET', undefined, site);
-          addCouriers(meta?.sendCouriers);
+          siteReadyCouriers = extractReadyCouriersForSite(
+            [meta?.sendCouriers, meta?.couriers, meta?.courier_accounts, meta?.courierAccounts],
+            site
+          );
         } catch {}
       }
+      couriersBySiteId.set(site.id, siteReadyCouriers);
     })
   );
+
+  // Preserve exact connected website serial order
+  const siteCouriers: SiteCourierGroup[] = [];
+  const orderedCouriers: CourierOption[] = [];
+  sites.forEach((site) => {
+    const list = couriersBySiteId.get(site.id) || [];
+    if (list.length > 0) {
+      siteCouriers.push({
+        siteId: site.id,
+        siteName: getSiteCourierGroupLabel(site),
+        siteUrl: site.url,
+        couriers: list,
+      });
+      orderedCouriers.push(...list);
+    }
+  });
 
   return {
     fromPluginEndpoint: anyMatchedEndpoint,
     readyToDelivery: readyAll,
     todayEntry: todayAll,
-    couriers: Array.from(couriers.values()),
+    couriers: orderedCouriers,
+    siteCouriers,
   };
 };
 
