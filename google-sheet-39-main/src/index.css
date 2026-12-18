@@ -1,0 +1,894 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Hind Siliguri', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #0b0e14;
+    color: #f1f5f9;
+  }
+}
+
+/* Custom glowing effects matching screenshot (Dark Mode unchanged) */
+.neon-pink-glow {
+  box-shadow: 0 0 20px -3px rgba(236, 72, 153, 0.4);
+}
+
+.neon-purple-glow {
+  box-shadow: 0 0 20px -3px rgba(168, 85, 247, 0.35);
+}
+
+/* Custom scrollbar for tables */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #11141d;
+}
+::-webkit-scrollbar-thumb {
+  background: #282f42;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3b4461;
+}
+
+/* ==========================================================================
+   WHITE / COOLING LIGHT MODE (Only active when Dark Mode is OFF -> html.theme-light)
+   Dark Mode remains 100% untouched above.
+   Canvas: #f4f7fb | Cards: #ffffff | Crisp Borders: #cbd5e1 | Text: #0f172a
+   ========================================================================== */
+html.theme-light body {
+  background-color: #f4f7fb !important;
+  color: #0f172a !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html.theme-light #loading-fallback {
+  background-color: #f4f7fb !important;
+  color: #0f172a !important;
+}
+
+html.theme-light h1,
+html.theme-light h2,
+html.theme-light h3,
+html.theme-light h4 {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+html.theme-light ::-webkit-scrollbar-track {
+  background: #eef2f7;
+}
+html.theme-light ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+html.theme-light ::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* 1. Deep canvas backgrounds (including opacity variants) -> Cool Ice-White */
+html.theme-light [class^="bg-[#07"],
+html.theme-light [class*=" bg-[#07"],
+html.theme-light [class^="bg-[#09"],
+html.theme-light [class*=" bg-[#09"],
+html.theme-light [class^="bg-[#0a"],
+html.theme-light [class*=" bg-[#0a"] {
+  background-color: #f4f7fb !important;
+}
+
+/* 2. Sub-panels / headers / input wrappers -> Crisp Soft Slate-White */
+html.theme-light [class^="bg-[#0b"],
+html.theme-light [class*=" bg-[#0b"],
+html.theme-light [class^="bg-[#0c"],
+html.theme-light [class*=" bg-[#0c"] {
+  background-color: #f8fafc !important;
+}
+
+/* 3. Primary surfaces, cards, calendar day cells, sticky headers, modals -> Pure Crisp White */
+html.theme-light [class^="bg-[#0d"],
+html.theme-light [class*=" bg-[#0d"],
+html.theme-light [class^="bg-[#0e"],
+html.theme-light [class*=" bg-[#0e"],
+html.theme-light [class^="bg-[#0f"],
+html.theme-light [class*=" bg-[#0f"],
+html.theme-light [class^="bg-[#10"],
+html.theme-light [class*=" bg-[#10"],
+html.theme-light [class^="bg-[#11"],
+html.theme-light [class*=" bg-[#11"],
+html.theme-light [class^="bg-[#12"],
+html.theme-light [class*=" bg-[#12"],
+html.theme-light [class^="bg-[#13"],
+html.theme-light [class*=" bg-[#13"],
+html.theme-light [class^="bg-[#14"],
+html.theme-light [class*=" bg-[#14"] {
+  background-color: #ffffff !important;
+}
+
+/* 4. Secondary panels, dropdown menus, hover pills, nested boxes -> Cool Slate */
+html.theme-light [class^="bg-[#15"],
+html.theme-light [class*=" bg-[#15"],
+html.theme-light [class^="bg-[#16"],
+html.theme-light [class*=" bg-[#16"],
+html.theme-light [class^="bg-[#17"],
+html.theme-light [class*=" bg-[#17"],
+html.theme-light [class^="bg-[#18"],
+html.theme-light [class*=" bg-[#18"],
+html.theme-light [class^="bg-[#19"],
+html.theme-light [class*=" bg-[#19"],
+html.theme-light [class^="bg-[#1a"],
+html.theme-light [class*=" bg-[#1a"],
+html.theme-light [class^="bg-[#1b"],
+html.theme-light [class*=" bg-[#1b"],
+html.theme-light [class^="bg-[#1c"],
+html.theme-light [class*=" bg-[#1c"],
+html.theme-light [class^="bg-[#1d"],
+html.theme-light [class*=" bg-[#1d"],
+html.theme-light [class^="bg-[#1e"],
+html.theme-light [class*=" bg-[#1e"],
+html.theme-light [class^="bg-[#1f"],
+html.theme-light [class*=" bg-[#1f"],
+html.theme-light [class^="bg-[#20"],
+html.theme-light [class*=" bg-[#20"],
+html.theme-light [class^="bg-[#21"],
+html.theme-light [class*=" bg-[#21"],
+html.theme-light [class^="bg-[#22"],
+html.theme-light [class*=" bg-[#22"],
+html.theme-light [class^="bg-[#23"],
+html.theme-light [class*=" bg-[#23"],
+html.theme-light [class^="bg-[#24"],
+html.theme-light [class*=" bg-[#24"],
+html.theme-light [class^="bg-[#25"],
+html.theme-light [class*=" bg-[#25"],
+html.theme-light [class^="bg-[#26"],
+html.theme-light [class*=" bg-[#26"],
+html.theme-light [class^="bg-[#27"],
+html.theme-light [class*=" bg-[#27"],
+html.theme-light [class^="bg-[#28"],
+html.theme-light [class*=" bg-[#28"],
+html.theme-light [class^="bg-[#2a"],
+html.theme-light [class*=" bg-[#2a"],
+html.theme-light [class^="bg-[#2b"],
+html.theme-light [class*=" bg-[#2b"] {
+  background-color: #eef2f7 !important;
+}
+
+/* Hover states on dark custom surfaces */
+html.theme-light [class*="hover:bg-[#1"]:hover,
+html.theme-light [class*="hover:bg-[#2"]:hover {
+  background-color: #e2e8f0 !important;
+}
+
+/* Tailwind dark slate/gray backgrounds -> Light equivalents */
+html.theme-light .bg-slate-950,
+html.theme-light [class*="bg-slate-950/"],
+html.theme-light .bg-gray-950,
+html.theme-light [class*="bg-gray-950/"] {
+  background-color: #f8fafc !important;
+}
+html.theme-light .bg-slate-900,
+html.theme-light [class*="bg-slate-900/"],
+html.theme-light .bg-gray-900,
+html.theme-light [class*="bg-gray-900/"] {
+  background-color: #ffffff !important;
+}
+html.theme-light .bg-slate-800,
+html.theme-light [class*="bg-slate-800/"],
+html.theme-light .bg-gray-800,
+html.theme-light [class*="bg-gray-800/"],
+html.theme-light .bg-slate-700,
+html.theme-light .bg-gray-700,
+html.theme-light [class*="bg-slate-700/"],
+html.theme-light [class*="bg-gray-700/"] {
+  background-color: #eef2f7 !important;
+}
+
+/* Modal backdrops stay clean soft dim */
+html.theme-light [class*="bg-black/85"],
+html.theme-light [class*="bg-black/80"],
+html.theme-light [class*="bg-black/75"],
+html.theme-light [class*="bg-black/70"] {
+  background-color: rgba(15, 23, 42, 0.48) !important;
+}
+
+/* Hairline dividers */
+html.theme-light .h-px[class*="bg-[#1"],
+html.theme-light .h-px[class*="bg-[#2"],
+html.theme-light .w-px[class*="bg-[#2"] {
+  background-color: #cbd5e1 !important;
+}
+
+/* 5. Borders -> Crisp clear slate so cards & cells pop cleanly */
+html.theme-light [class^="border-[#1"],
+html.theme-light [class*=" border-[#1"],
+html.theme-light [class^="border-[#2"],
+html.theme-light [class*=" border-[#2"],
+html.theme-light [class^="border-[#3"],
+html.theme-light [class*=" border-[#3"],
+html.theme-light [class^="border-[#5"],
+html.theme-light [class*=" border-[#5"] {
+  border-color: #cbd5e1 !important;
+}
+html.theme-light .border-slate-700,
+html.theme-light .border-slate-800,
+html.theme-light .border-gray-600,
+html.theme-light .border-gray-700,
+html.theme-light .border-gray-800,
+html.theme-light [class*="border-slate-600/"] {
+  border-color: #cbd5e1 !important;
+}
+html.theme-light .border-transparent {
+  border-color: transparent !important;
+}
+
+/* 6. OrderCalendar Specific Overrides (Must sit AFTER generic #0d..#2b surface rules) */
+/* Empty cells before month starts */
+html.theme-light [class~="bg-[#0c0e14]/40"] {
+  background-color: #e2e8f0 !important;
+  opacity: 0.55 !important;
+}
+/* Regular 0-order calendar day cells */
+html.theme-light [class~="bg-[#0d1017]/70"] {
+  background-color: #ffffff !important;
+  border-color: #cbd5e1 !important;
+}
+html.theme-light [class~="bg-[#0d1017]/70"]:hover {
+  background-color: #f1f5f9 !important;
+  border-color: #94a3b8 !important;
+}
+/* Weekday headers Mon..Thu, Sat */
+html.theme-light [class~="bg-[#0e1017]"] {
+  background-color: #eef2f7 !important;
+  color: #1e293b !important;
+}
+/* Today calendar cell */
+html.theme-light [class~="bg-[#181d2c]"][class*="border-pink-500"] {
+  background-color: #e0f2fe !important;
+  border-color: #0284c7 !important;
+}
+/* Selected calendar cell */
+html.theme-light button[class*="bg-pink-600/25"][class*="border-pink-500"] {
+  background-color: #bae6fd !important;
+  border-color: #0284c7 !important;
+}
+/* Calendar heatmap cells (low -> high sell) */
+html.theme-light [class~="bg-[#1a1013]"] {
+  background-color: #ffe4e6 !important;
+  border-color: #fb7185 !important;
+}
+html.theme-light [class~="bg-[#1a1218]"] {
+  background-color: #fecdd3 !important;
+  border-color: #f43f5e !important;
+}
+html.theme-light [class~="bg-[#1b1510]"] {
+  background-color: #ffedd5 !important;
+  border-color: #fb923c !important;
+}
+html.theme-light [class~="bg-[#191710]"] {
+  background-color: #fef3c7 !important;
+  border-color: #f59e0b !important;
+}
+html.theme-light [class~="bg-[#131a12]"] {
+  background-color: #ecfccb !important;
+  border-color: #84cc16 !important;
+}
+html.theme-light [class~="bg-[#101a15]"],
+html.theme-light [class~="bg-[#101b15]"] {
+  background-color: #d1fae5 !important;
+  border-color: #10b981 !important;
+}
+html.theme-light [class~="bg-[#0e2117]"] {
+  background-color: #a7f3d0 !important;
+  border-color: #059669 !important;
+}
+
+/* 7. OrdersView & SteadfastView Variant / Source / Status Semantic Badges (Richer Tints) */
+html.theme-light [class~="bg-[#4a1d24]"],
+html.theme-light [class~="bg-[#40171a]"],
+html.theme-light [class~="bg-[#3b1227]"],
+html.theme-light [class~="bg-[#450a0a]"],
+html.theme-light [class~="bg-[#451014]"] {
+  background-color: #fecdd3 !important;
+  border-color: #fb7185 !important;
+}
+html.theme-light [class~="bg-[#3b1828]"],
+html.theme-light [class~="bg-[#3b172a]"] {
+  background-color: #fbcfe8 !important;
+  border-color: #f472b6 !important;
+}
+html.theme-light [class~="bg-[#3b2712]"],
+html.theme-light [class~="bg-[#3b2d10]"],
+html.theme-light [class~="bg-[#3a2211]"],
+html.theme-light [class~="bg-[#3f2911]"],
+html.theme-light [class~="bg-[#35270f]"],
+html.theme-light [class~="bg-[#211a12]"] {
+  background-color: #fde68a !important;
+  border-color: #f59e0b !important;
+}
+html.theme-light [class~="bg-[#3d2410]"],
+html.theme-light [class~="bg-[#431407]"] {
+  background-color: #fed7aa !important;
+  border-color: #fb923c !important;
+}
+html.theme-light [class~="bg-[#153434]"],
+html.theme-light [class~="bg-[#134e4a]"] {
+  background-color: #ccfbf1 !important;
+  border-color: #2dd4bf !important;
+}
+html.theme-light [class~="bg-[#221c38]"],
+html.theme-light [class~="bg-[#1e1b4b]"],
+html.theme-light [class~="bg-[#231b46]"],
+html.theme-light [class~="bg-[#251838]"] {
+  background-color: #e0e7ff !important;
+  border-color: #818cf8 !important;
+}
+html.theme-light [class~="bg-[#064e3b]"],
+html.theme-light [class~="bg-[#12281e]"],
+html.theme-light [class~="bg-[#183528]"] {
+  background-color: #a7f3d0 !important;
+  border-color: #10b981 !important;
+}
+html.theme-light [class~="bg-[#132d4a]"],
+html.theme-light [class~="bg-[#152544]"],
+html.theme-light [class~="bg-[#1e3a8a]"] {
+  background-color: #dbeafe !important;
+  border-color: #60a5fa !important;
+}
+html.theme-light [class~="bg-[#1e293b]"] {
+  background-color: #e2e8f0 !important;
+  border-color: #94a3b8 !important;
+}
+
+/* Active filter tabs & courier selection highlights */
+html.theme-light [class~="bg-[#152e35]"] {
+  background-color: #bae6fd !important;
+  color: #0c4a6e !important;
+  border-color: #38bdf8 !important;
+}
+html.theme-light [class~="bg-[#235863]"],
+html.theme-light [class~="bg-[#235863]/60"] {
+  background-color: #7dd3fc !important;
+  color: #0c4a6e !important;
+}
+html.theme-light [class~="bg-[#58237e]"] {
+  background-color: #0284c7 !important;
+  color: #ffffff !important;
+  border-color: #0284c7 !important;
+}
+
+/* Custom hex badge text colors -> Crisp deep colors */
+html.theme-light [class~="text-[#fca5a5]"],
+html.theme-light [class~="text-[#fb7185]"],
+html.theme-light [class~="text-[#f87171]"] {
+  color: #9f1239 !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#f472b6]"] {
+  color: #9d174d !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#fde047]"],
+html.theme-light [class~="text-[#fef08a]"],
+html.theme-light [class~="text-[#fcd34d]"],
+html.theme-light [class~="text-[#fbbf24]"] {
+  color: #78350f !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#fdba74]"] {
+  color: #9a3412 !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#5eead4]"] {
+  color: #115e59 !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#6ee7b7]"],
+html.theme-light [class~="text-[#34d399]"] {
+  color: #064e3b !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#7dd3fc]"],
+html.theme-light [class~="text-[#7de3e0]"] {
+  color: #0c4a6e !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#93c5fd]"],
+html.theme-light [class~="text-[#bfdbfe]"] {
+  color: #1e3a8a !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#d8b4fe]"],
+html.theme-light [class~="text-[#c7d2fe]"] {
+  color: #3730a3 !important;
+  font-weight: 700;
+}
+html.theme-light [class~="text-[#cbd5e1]"] {
+  color: #1e293b !important;
+  font-weight: 600;
+}
+
+/* Status dots inside badges */
+html.theme-light [class~="bg-[#60a5fa]"] { background-color: #2563eb !important; }
+html.theme-light [class~="bg-[#34d399]"] { background-color: #059669 !important; }
+html.theme-light [class~="bg-[#fbbf24]"] { background-color: #d97706 !important; }
+html.theme-light [class~="bg-[#f87171]"] { background-color: #e11d48 !important; }
+html.theme-light [class~="bg-[#818cf8]"] { background-color: #4f46e5 !important; }
+html.theme-light [class~="bg-[#2dd4bf]"] { background-color: #0d9488 !important; }
+html.theme-light [class~="bg-[#fde047]"] { background-color: #ca8a04 !important; }
+html.theme-light [class~="bg-[#7de3e0]"] { background-color: #0284c7 !important; }
+
+/* 8. Dark Card Gradients & Translucent Gradients -> Clean White/Tinted Light Surfaces */
+html.theme-light [class*="bg-gradient-to-"][class*="from-[#"],
+html.theme-light [class*="bg-gradient-to-"][class*="from-emerald-9"],
+html.theme-light [class*="bg-gradient-to-"][class*="from-purple-9"],
+html.theme-light [class*="bg-gradient-to-"][class*="/20"],
+html.theme-light [class*="bg-gradient-to-"][class*="/30"],
+html.theme-light [class*="bg-gradient-to-"][class*="/40"] {
+  background-image: none !important;
+}
+html.theme-light [class*="bg-gradient-to-"][class*="from-[#"] {
+  background-color: #ffffff !important;
+}
+html.theme-light [class*="bg-gradient-to-"][class*="from-emerald-9"] {
+  background-color: #d1fae5 !important;
+  border-color: #34d399 !important;
+}
+html.theme-light [class*="bg-gradient-to-"][class*="from-purple-9"] {
+  background-color: #e0f2fe !important;
+  border-color: #38bdf8 !important;
+}
+html.theme-light [class*="bg-gradient-to-"][class*="from-pink-600/"] {
+  background-color: #e0f2fe !important;
+  border-color: #7dd3fc !important;
+  color: #0369a1 !important;
+}
+html.theme-light [class*="bg-gradient-to-"][class*="from-emerald-600/"] {
+  background-color: #d1fae5 !important;
+  border-color: #10b981 !important;
+  color: #064e3b !important;
+}
+
+/* 9. Primary Action Buttons (Solid Pink/Purple gradients -> Calm Ocean Sky #0284c7) */
+html.theme-light button[class*="from-pink-"],
+html.theme-light button[class*="from-purple-"],
+html.theme-light button[class~="bg-pink-600"],
+html.theme-light button[class~="bg-purple-600"],
+html.theme-light button[class~="bg-purple-700"],
+html.theme-light button[class~="bg-[#8a4af3]"] {
+  background-image: none !important;
+  background-color: #0284c7 !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+html.theme-light button[class*="from-pink-"]:hover,
+html.theme-light button[class*="from-purple-"]:hover,
+html.theme-light button[class~="bg-pink-600"]:hover,
+html.theme-light button[class~="bg-purple-600"]:hover,
+html.theme-light button[class~="bg-purple-700"]:hover,
+html.theme-light button[class~="bg-[#8a4af3]"]:hover {
+  background-color: #0369a1 !important;
+  border-color: #0369a1 !important;
+}
+html.theme-light [class~="bg-purple-700"],
+html.theme-light [class~="bg-pink-600"],
+html.theme-light [class~="bg-purple-600"] {
+  background-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+html.theme-light div.rounded-full[class*="bg-gradient-to-tr"][class*="from-purple-600"] {
+  background-image: none !important;
+  background-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+html.theme-light div[class*="bg-gradient-to-r"][class*="from-pink-500"][class*="to-purple-500"] {
+  background-image: none !important;
+  background-color: #0284c7 !important;
+}
+
+/* Explicit White Text ONLY inside solid colored buttons/avatars/badges */
+html.theme-light button[class~="bg-sky-600"],
+html.theme-light button[class~="bg-sky-600"] *,
+html.theme-light button[class~="bg-teal-600"],
+html.theme-light button[class~="bg-teal-600"] *,
+html.theme-light button[class~="bg-emerald-600"],
+html.theme-light button[class~="bg-emerald-600"] *,
+html.theme-light button[class~="bg-rose-600"],
+html.theme-light button[class~="bg-rose-600"] *,
+html.theme-light button[class~="bg-indigo-600"],
+html.theme-light button[class~="bg-indigo-600"] *,
+html.theme-light button[class~="bg-purple-600"],
+html.theme-light button[class~="bg-purple-600"] *,
+html.theme-light button[class~="bg-purple-700"],
+html.theme-light button[class~="bg-purple-700"] *,
+html.theme-light button[class~="bg-pink-600"],
+html.theme-light button[class~="bg-pink-600"] *,
+html.theme-light button[class*="from-pink-"],
+html.theme-light button[class*="from-pink-"] *,
+html.theme-light button[class*="from-purple-"],
+html.theme-light button[class*="from-purple-"] *,
+html.theme-light button[class*="from-emerald-"],
+html.theme-light button[class*="from-emerald-"] *,
+html.theme-light button[class*="from-rose-"],
+html.theme-light button[class*="from-rose-"] *,
+html.theme-light span[class*="from-emerald-600"][class*="to-green-600"],
+html.theme-light span[class*="from-emerald-600"][class*="to-green-600"] * {
+  color: #ffffff !important;
+}
+
+/* 10. High-Clarity & Bold Typography in White Mode */
+html.theme-light .text-white {
+  color: #0f172a !important;
+}
+html.theme-light .text-gray-100,
+html.theme-light .text-slate-100,
+html.theme-light .text-gray-200,
+html.theme-light .text-slate-200 {
+  color: #0f172a !important;
+}
+html.theme-light .text-gray-300,
+html.theme-light .text-slate-300 {
+  color: #1e293b !important;
+}
+html.theme-light .text-gray-400,
+html.theme-light .text-slate-400 {
+  color: #334155 !important;
+}
+html.theme-light .text-gray-500,
+html.theme-light .text-slate-500,
+html.theme-light .text-gray-600,
+html.theme-light .text-slate-600 {
+  color: #334155 !important;
+}
+html.theme-light .text-gray-700 {
+  color: #94a3b8 !important;
+}
+
+/* Re-assert white text on solid dark/colored utility backgrounds AFTER .text-white override */
+html.theme-light button[class~="bg-sky-600"],
+html.theme-light button[class~="bg-sky-600"] .text-white,
+html.theme-light button[class~="bg-teal-600"],
+html.theme-light button[class~="bg-teal-600"] .text-white,
+html.theme-light button[class~="bg-emerald-600"],
+html.theme-light button[class~="bg-emerald-600"] .text-white,
+html.theme-light button[class~="bg-rose-600"],
+html.theme-light button[class~="bg-rose-600"] .text-white,
+html.theme-light button[class~="bg-indigo-600"],
+html.theme-light button[class~="bg-indigo-600"] .text-white,
+html.theme-light button[class~="bg-purple-600"],
+html.theme-light button[class~="bg-purple-600"] .text-white,
+html.theme-light button[class~="bg-purple-700"],
+html.theme-light button[class~="bg-purple-700"] .text-white,
+html.theme-light button[class~="bg-pink-600"],
+html.theme-light button[class~="bg-pink-600"] .text-white,
+html.theme-light button[class*="from-pink-"],
+html.theme-light button[class*="from-pink-"] .text-white,
+html.theme-light button[class*="from-purple-"],
+html.theme-light button[class*="from-purple-"] .text-white,
+html.theme-light button[class*="from-emerald-"],
+html.theme-light button[class*="from-emerald-"] .text-white,
+html.theme-light button[class*="from-rose-"],
+html.theme-light button[class*="from-rose-"] .text-white,
+html.theme-light [class~="bg-sky-600"].text-white,
+html.theme-light [class~="bg-teal-600"].text-white,
+html.theme-light [class~="bg-emerald-600"].text-white,
+html.theme-light [class~="bg-emerald-700"].text-white,
+html.theme-light [class*="bg-gradient-to-tr"].text-white,
+html.theme-light span[class*="from-emerald-600"][class*="to-green-600"] {
+  color: #ffffff !important;
+}
+
+/* Strengthen primary titles, labels & calendar numbers */
+html.theme-light .font-medium {
+  font-weight: 600;
+}
+html.theme-light .font-semibold {
+  font-weight: 600;
+}
+html.theme-light .font-bold {
+  font-weight: 700;
+}
+
+/* 11. Form Inputs / Selects / Textareas */
+html.theme-light input,
+html.theme-light textarea,
+html.theme-light select {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+  font-weight: 600;
+}
+html.theme-light input::placeholder,
+html.theme-light textarea::placeholder {
+  color: #64748b !important;
+  font-weight: 500;
+}
+html.theme-light input:focus,
+html.theme-light textarea:focus,
+html.theme-light select:focus {
+  border-color: #0284c7 !important;
+  background-color: #ffffff !important;
+}
+
+/* 12. Semantic Tailwind Tints -> Slightly Deeper, Clearer Light Mode Colors */
+/* Emerald / Green */
+html.theme-light [class*="bg-emerald-500/10"],
+html.theme-light [class*="bg-emerald-500/15"],
+html.theme-light [class*="bg-emerald-950/"],
+html.theme-light [class*="bg-emerald-900/"] {
+  background-color: #d1fae5 !important;
+  border-color: #34d399 !important;
+}
+html.theme-light [class*="bg-emerald-500/20"],
+html.theme-light [class*="bg-emerald-500/25"],
+html.theme-light [class*="bg-emerald-500/30"],
+html.theme-light [class*="bg-emerald-600/"] {
+  background-color: #a7f3d0 !important;
+  border-color: #10b981 !important;
+}
+/* OrderCalendar "সর্বোচ্চ সেল" peak badge pill */
+html.theme-light [class~="bg-emerald-700/60"] {
+  background-color: #059669 !important;
+  border-color: #047857 !important;
+  color: #ffffff !important;
+}
+html.theme-light .text-emerald-200,
+html.theme-light .text-emerald-300,
+html.theme-light .text-emerald-400,
+html.theme-light .text-emerald-500 {
+  color: #064e3b !important;
+  font-weight: 700;
+}
+
+/* Teal */
+html.theme-light [class*="bg-teal-950/"],
+html.theme-light [class*="bg-teal-900/"],
+html.theme-light [class*="bg-teal-500/"] {
+  background-color: #ccfbf1 !important;
+  border-color: #2dd4bf !important;
+}
+html.theme-light .text-teal-200,
+html.theme-light .text-teal-300,
+html.theme-light .text-teal-400 {
+  color: #115e59 !important;
+  font-weight: 700;
+}
+
+/* Sky / Cyan / Blue */
+html.theme-light [class*="bg-sky-950/"],
+html.theme-light [class*="bg-sky-900/"],
+html.theme-light [class*="bg-sky-500/"],
+html.theme-light [class*="bg-cyan-950/"],
+html.theme-light [class*="bg-cyan-500/"] {
+  background-color: #e0f2fe !important;
+  border-color: #38bdf8 !important;
+}
+html.theme-light .text-sky-200,
+html.theme-light .text-sky-300,
+html.theme-light .text-sky-400,
+html.theme-light .text-cyan-200,
+html.theme-light .text-cyan-300,
+html.theme-light .text-cyan-400 {
+  color: #0c4a6e !important;
+  font-weight: 700;
+}
+
+html.theme-light [class*="bg-blue-950/"],
+html.theme-light [class*="bg-blue-900/"],
+html.theme-light [class*="bg-blue-500/"] {
+  background-color: #dbeafe !important;
+  border-color: #60a5fa !important;
+}
+html.theme-light .text-blue-200,
+html.theme-light .text-blue-300,
+html.theme-light .text-blue-400 {
+  color: #1e3a8a !important;
+  font-weight: 700;
+}
+
+/* Indigo / Purple / Pink tints -> Calm Rich Ocean Sky */
+html.theme-light [class*="bg-indigo-950/"],
+html.theme-light [class*="bg-indigo-900/"],
+html.theme-light [class*="bg-indigo-500/"],
+html.theme-light [class*="bg-purple-950/"],
+html.theme-light [class*="bg-purple-900/"],
+html.theme-light [class*="bg-purple-600/"],
+html.theme-light [class*="bg-purple-500/"],
+html.theme-light [class*="bg-pink-950/"],
+html.theme-light [class*="bg-pink-900/"],
+html.theme-light [class*="bg-pink-600/"],
+html.theme-light [class*="bg-pink-500/"] {
+  background-color: #dbeafe !important;
+  border-color: #60a5fa !important;
+}
+html.theme-light [class~="bg-pink-500/5"] {
+  background-color: #eff6ff !important;
+}
+html.theme-light [class*="border-pink-500/"],
+html.theme-light [class*="border-purple-500/"],
+html.theme-light [class*="border-purple-700/"],
+html.theme-light [class*="border-purple-800/"] {
+  border-color: #60a5fa !important;
+}
+html.theme-light .text-indigo-200,
+html.theme-light .text-indigo-300,
+html.theme-light .text-indigo-400,
+html.theme-light .text-purple-200,
+html.theme-light .text-purple-300,
+html.theme-light .text-purple-400,
+html.theme-light .text-pink-200,
+html.theme-light .text-pink-300,
+html.theme-light .text-pink-400,
+html.theme-light .text-pink-500 {
+  color: #0369a1 !important;
+  font-weight: 700;
+}
+
+/* Amber / Yellow / Orange */
+html.theme-light [class*="bg-amber-950/"],
+html.theme-light [class*="bg-amber-900/"],
+html.theme-light [class*="bg-amber-500/1"],
+html.theme-light [class*="bg-amber-500/2"],
+html.theme-light [class*="bg-amber-500/3"] {
+  background-color: #fde68a !important;
+  border-color: #f59e0b !important;
+}
+html.theme-light [class~="bg-amber-500/5"] {
+  background-color: #fef3c7 !important;
+}
+html.theme-light [class*="bg-orange-950/"],
+html.theme-light [class*="bg-orange-500/"] {
+  background-color: #fed7aa !important;
+  border-color: #f97316 !important;
+}
+html.theme-light .text-amber-200,
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-400,
+html.theme-light .text-amber-500,
+html.theme-light .text-yellow-300,
+html.theme-light .text-yellow-400 {
+  color: #78350f !important;
+  font-weight: 700;
+}
+html.theme-light .text-orange-200,
+html.theme-light .text-orange-300,
+html.theme-light .text-orange-400 {
+  color: #9a3412 !important;
+  font-weight: 700;
+}
+
+/* Lime */
+html.theme-light [class*="bg-lime-500/"] {
+  background-color: #d9f99d !important;
+  border-color: #84cc16 !important;
+}
+html.theme-light .text-lime-200,
+html.theme-light .text-lime-300,
+html.theme-light .text-lime-400 {
+  color: #365314 !important;
+  font-weight: 700;
+}
+
+/* Rose / Red (Noticeably richer light-red fills & crisp crimson text) */
+html.theme-light [class*="bg-rose-500/10"],
+html.theme-light [class*="bg-red-500/10"] {
+  background-color: #ffe4e6 !important;
+  border-color: #fb7185 !important;
+}
+html.theme-light [class*="bg-rose-950/"],
+html.theme-light [class*="bg-rose-900/"],
+html.theme-light [class*="bg-rose-500/2"],
+html.theme-light [class*="bg-rose-500/3"],
+html.theme-light [class*="bg-red-950/"],
+html.theme-light [class*="bg-red-900/"],
+html.theme-light [class*="bg-red-500/2"],
+html.theme-light [class*="bg-red-500/3"] {
+  background-color: #fecdd3 !important;
+  border-color: #f43f5e !important;
+}
+html.theme-light .text-rose-200,
+html.theme-light .text-rose-300,
+html.theme-light .text-rose-400,
+html.theme-light .text-rose-500,
+html.theme-light .text-red-200,
+html.theme-light .text-red-300,
+html.theme-light .text-red-400,
+html.theme-light .text-red-500 {
+  color: #9f1239 !important;
+  font-weight: 700;
+}
+
+/* Hover for Edit buttons inside StockManagerHome */
+html.theme-light button[class*="bg-pink-500/10"][class*="hover:bg-pink-600"]:hover,
+html.theme-light button[class*="bg-pink-500/10"][class*="hover:bg-pink-600"]:hover * {
+  background-color: #0284c7 !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+
+/* Preserve vibrant solid chart/dot circles */
+html.theme-light span.rounded-full.bg-emerald-400,
+html.theme-light div.rounded-full.bg-emerald-400 {
+  background-color: #10b981 !important;
+}
+html.theme-light span.rounded-full.bg-amber-400,
+html.theme-light div.rounded-full.bg-amber-400 {
+  background-color: #f59e0b !important;
+}
+html.theme-light span.rounded-full.bg-rose-400,
+html.theme-light div.rounded-full.bg-rose-400 {
+  background-color: #f43f5e !important;
+}
+html.theme-light span.rounded-full.bg-cyan-400,
+html.theme-light div.rounded-full.bg-cyan-400 {
+  background-color: #06b6d4 !important;
+}
+html.theme-light span.rounded-full.bg-purple-400,
+html.theme-light div.rounded-full.bg-purple-400 {
+  background-color: #0284c7 !important;
+}
+html.theme-light span.rounded-full.bg-pink-500,
+html.theme-light div.rounded-full.bg-pink-500 {
+  background-color: #0284c7 !important;
+}
+
+/* Soft clean elevation shadows in White Mode */
+html.theme-light .shadow-2xl,
+html.theme-light .shadow-xl {
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 4px 10px -4px rgba(15, 23, 42, 0.04) !important;
+}
+html.theme-light .shadow-md,
+html.theme-light .shadow-lg {
+  box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.07), 0 2px 4px -2px rgba(15, 23, 42, 0.04) !important;
+}
+
+/* Duplicate phone number order cards: ultra-subtle, non-intrusive distinction in Dark & Light modes */
+.order-card-duplicate {
+  background-color: #1d1a15;
+  border-color: #342d23;
+}
+.order-card-duplicate:hover {
+  background-color: #221e18;
+  border-color: #463c2e;
+}
+.order-card-duplicate:active {
+  background-color: #27221b;
+}
+
+html.theme-light .order-card-duplicate {
+  background-color: #fdf6e9 !important;
+  border-color: #e6d7bd !important;
+}
+html.theme-light .order-card-duplicate:hover {
+  background-color: #faf0dc !important;
+  border-color: #d8c4a0 !important;
+}
+html.theme-light .order-card-duplicate:active {
+  background-color: #f6ead1 !important;
+}
+
+/* Ready to Delivery & Today Entry tab-scoped duplicate order cards: subtle, clearly visible tint */
+.courier-tab-duplicate-card {
+  background-color: #241d15;
+  border-color: #6b4f2a;
+}
+.courier-tab-duplicate-card:hover {
+  background-color: #2c2319;
+  border-color: #856234;
+}
+.courier-tab-duplicate-card:active {
+  background-color: #33291d;
+}
+
+html.theme-light .courier-tab-duplicate-card {
+  background-color: #fef3c7 !important;
+  border-color: #e5b84b !important;
+}
+html.theme-light .courier-tab-duplicate-card:hover {
+  background-color: #fde68a !important;
+  border-color: #d97706 !important;
+}
+html.theme-light .courier-tab-duplicate-card:active {
+  background-color: #fcd34d !important;
+}
+

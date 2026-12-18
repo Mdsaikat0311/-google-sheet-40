@@ -1,0 +1,370 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private workspace settings, courier configs, inventory products, stock logs, and Google Sheet backup preferences for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "maxLength": 16
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "orderSheetTab": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "appsScriptUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "googleBackupDisabled": {
+          "type": "boolean"
+        },
+        "selectedCourier": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "couriers": {
+          "type": "array",
+          "description": "Configured courier providers and API keys (bounded max 25)"
+        },
+        "sheetSources": {
+          "type": "array",
+          "description": "Order sources list (bounded max 50)"
+        },
+        "directStockBoxes": {
+          "type": "array",
+          "description": "Dashboard stock boxes (bounded max 60)"
+        },
+        "inventoryProducts": {
+          "type": "array",
+          "description": "Inventory products list (bounded max 100)"
+        },
+        "stockLogs": {
+          "type": "array",
+          "description": "Recent stock movement logs (bounded max 100)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "createdAt", "updatedAt"]
+    },
+    "ProductGroupBackup": {
+      "title": "ProductGroupBackup",
+      "description": "User-defined Main Product with invoice code, stock, and connected WooCommerce/order sub-product names.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "invoice": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "subNames": {
+          "type": "array",
+          "description": "Connected product/variant names mapped to this main product (max 150)"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "subNames", "createdAt", "updatedAt"]
+    },
+    "WebsiteConnectionBackup": {
+      "title": "WebsiteConnectionBackup",
+      "description": "Connected WooCommerce website URL and plugin API credentials saved in Settings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "apiKey": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "url", "apiKey", "createdAt", "updatedAt"]
+    },
+    "CalendarDayBackup": {
+      "title": "CalendarDayBackup",
+      "description": "Daily parcel count, total quantity, amount, and per-product parcel breakdown for the Order Calendar.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "totalOrders": {
+          "type": "number"
+        },
+        "totalQuantity": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "productQuantities": {
+          "type": "object",
+          "description": "Map of product name to total parcel quantity on this date"
+        },
+        "productOrderCounts": {
+          "type": "object",
+          "description": "Map of product name to order count on this date"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dateKey", "ownerId", "totalOrders", "totalQuantity", "totalAmount", "productQuantities", "productOrderCounts", "createdAt", "updatedAt"]
+    },
+    "OrderOverrideBackup": {
+      "title": "OrderOverrideBackup",
+      "description": "Permanent per-order manual product assignment overrides.",
+      "type": "object",
+      "properties": {
+        "overrideKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "groupName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["overrideKey", "ownerId", "groupId", "groupName", "productName", "createdAt", "updatedAt"]
+    },
+    "ManualOrderBackup": {
+      "title": "ManualOrderBackup",
+      "description": "Manually added local orders created inside the dashboard.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "rawDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customerAddress": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "product": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "variant": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "amount": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "pluginSiteId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "manualProductGroupId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "manualProductName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderId", "ownerId", "status", "amount", "quantity", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private user workspace settings and backup metadata, accessible only by the owning user."
+    },
+    "/users/{userId}/productGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/ProductGroupBackup" },
+      "description": "User's configured main products and connected sub-product names."
+    },
+    "/users/{userId}/websites/{siteId}": {
+      "schema": { "$ref": "#/entities/WebsiteConnectionBackup" },
+      "description": "User's connected WooCommerce sites and API keys."
+    },
+    "/users/{userId}/calendarDays/{dateKey}": {
+      "schema": { "$ref": "#/entities/CalendarDayBackup" },
+      "description": "Daily parcel and per-product count snapshots for the calendar."
+    },
+    "/users/{userId}/orderOverrides/{overrideDocId}": {
+      "schema": { "$ref": "#/entities/OrderOverrideBackup" },
+      "description": "Permanent per-order manual product overrides."
+    },
+    "/users/{userId}/manualOrders/{orderDocId}": {
+      "schema": { "$ref": "#/entities/ManualOrderBackup" },
+      "description": "Manually added local orders backup."
+    }
+  }
+}

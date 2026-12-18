@@ -1,0 +1,358 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentWorkspaceExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // 3. Validation Blueprints
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'email',
+          'displayName',
+          'businessName',
+          'theme',
+          'spreadsheetId',
+          'orderSheetTab',
+          'appsScriptUrl',
+          'googleBackupDisabled',
+          'selectedCourier',
+          'couriers',
+          'sheetSources',
+          'directStockBoxes',
+          'inventoryProducts',
+          'stockLogs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120)) &&
+        (!('theme' in data) || (data.theme is string && (data.theme == 'dark' || data.theme == 'light'))) &&
+        (!('spreadsheetId' in data) || (data.spreadsheetId is string && data.spreadsheetId.size() <= 128)) &&
+        (!('orderSheetTab' in data) || (data.orderSheetTab is string && data.orderSheetTab.size() <= 64)) &&
+        (!('appsScriptUrl' in data) || (data.appsScriptUrl is string && data.appsScriptUrl.size() <= 512)) &&
+        (!('googleBackupDisabled' in data) || data.googleBackupDisabled is bool) &&
+        (!('selectedCourier' in data) || (data.selectedCourier is string && data.selectedCourier.size() <= 64)) &&
+        (!('couriers' in data) || (data.couriers is list && data.couriers.size() <= 25 && (data.couriers.size() == 0 || data.couriers[0] is map))) &&
+        (!('sheetSources' in data) || (data.sheetSources is list && data.sheetSources.size() <= 50 && (data.sheetSources.size() == 0 || data.sheetSources[0] is string))) &&
+        (!('directStockBoxes' in data) || (data.directStockBoxes is list && data.directStockBoxes.size() <= 60 && (data.directStockBoxes.size() == 0 || data.directStockBoxes[0] is map))) &&
+        (!('inventoryProducts' in data) || (data.inventoryProducts is list && data.inventoryProducts.size() <= 100 && (data.inventoryProducts.size() == 0 || data.inventoryProducts[0] is map))) &&
+        (!('stockLogs' in data) || (data.stockLogs is list && data.stockLogs.size() <= 100 && (data.stockLogs.size() == 0 || data.stockLogs[0] is map)));
+    }
+
+    function isValidProductGroup(data, userId, groupId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'subNames', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'name', 'invoice', 'subNames', 'stock', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == groupId && isValidId(data.id) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        (!('invoice' in data) || (data.invoice is string && data.invoice.size() <= 100)) &&
+        data.subNames is list && data.subNames.size() <= 150 &&
+        (data.subNames.size() == 0 || data.subNames[0] is string) &&
+        (!('stock' in data) || (data.stock is number && data.stock >= 0)) &&
+        (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWebsite(data, userId, siteId) {
+      return data.keys().hasAll(['id', 'ownerId', 'url', 'apiKey', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'name', 'url', 'apiKey', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == siteId && isValidId(data.id) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        data.url is string && data.url.size() <= 300 &&
+        data.apiKey is string && data.apiKey.size() <= 200 &&
+        (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarDay(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'dateKey',
+          'ownerId',
+          'totalOrders',
+          'totalQuantity',
+          'totalAmount',
+          'productQuantities',
+          'productOrderCounts',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dateKey',
+          'ownerId',
+          'totalOrders',
+          'totalQuantity',
+          'totalAmount',
+          'productQuantities',
+          'productOrderCounts',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.dateKey is string && data.dateKey == dateKey && isValidDateKey(data.dateKey) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.totalOrders is number && data.totalOrders >= 0 &&
+        data.totalQuantity is number && data.totalQuantity >= 0 &&
+        data.totalAmount is number && data.totalAmount >= 0 &&
+        data.productQuantities is map && data.productQuantities.size() <= 200 &&
+        data.productOrderCounts is map && data.productOrderCounts.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderOverride(data, userId) {
+      return data.keys().hasAll(['overrideKey', 'ownerId', 'groupId', 'groupName', 'productName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['overrideKey', 'ownerId', 'groupId', 'groupName', 'productName', 'createdAt', 'updatedAt']) &&
+        data.overrideKey is string && data.overrideKey.size() >= 1 && data.overrideKey.size() <= 160 &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 128 &&
+        data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 150 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidManualOrder(data, userId) {
+      return data.keys().hasAll(['orderId', 'ownerId', 'status', 'amount', 'quantity', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'orderId',
+          'ownerId',
+          'date',
+          'rawDate',
+          'customerName',
+          'customerPhone',
+          'customerAddress',
+          'product',
+          'variant',
+          'source',
+          'status',
+          'amount',
+          'quantity',
+          'notes',
+          'pluginSiteId',
+          'manualProductGroupId',
+          'manualProductName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        data.amount is number && data.amount >= 0 &&
+        data.quantity is number && data.quantity >= 1 &&
+        (!('date' in data) || (data.date is string && data.date.size() <= 40)) &&
+        (!('rawDate' in data) || (data.rawDate is string && data.rawDate.size() <= 64)) &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 160)) &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+        (!('customerAddress' in data) || (data.customerAddress is string && data.customerAddress.size() <= 400)) &&
+        (!('product' in data) || (data.product is string && data.product.size() <= 200)) &&
+        (!('variant' in data) || (data.variant is string && data.variant.size() <= 150)) &&
+        (!('source' in data) || (data.source is string && data.source.size() <= 80)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        (!('pluginSiteId' in data) || (data.pluginSiteId is string && data.pluginSiteId.size() <= 128)) &&
+        (!('manualProductGroupId' in data) || (data.manualProductGroupId is string && data.manualProductGroupId.size() <= 128)) &&
+        (!('manualProductName' in data) || (data.manualProductName is string && data.manualProductName.size() <= 150)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Users Workspace & Private Subcollections
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'businessName',
+          'theme',
+          'spreadsheetId',
+          'orderSheetTab',
+          'appsScriptUrl',
+          'googleBackupDisabled',
+          'selectedCourier',
+          'couriers',
+          'sheetSources',
+          'directStockBoxes',
+          'inventoryProducts',
+          'stockLogs',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /productGroups/{groupId} {
+        allow get: if isValidId(userId) && isValidId(groupId) && isOwner(userId) && parentWorkspaceExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid && parentWorkspaceExists(userId);
+        allow create: if isValidId(userId) && isValidId(groupId) &&
+          isOwner(userId) &&
+          isValidProductGroup(incoming(), userId, groupId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+        allow update: if isValidId(userId) && isValidId(groupId) &&
+          isOwner(userId) &&
+          isValidProductGroup(incoming(), userId, groupId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'invoice', 'subNames', 'stock', 'sortOrder', 'updatedAt']) &&
+          parentWorkspaceExists(userId);
+        allow delete: if isValidId(userId) && isValidId(groupId) && isOwner(userId) && parentWorkspaceExists(userId);
+      }
+
+      match /websites/{siteId} {
+        allow get: if isValidId(userId) && isValidId(siteId) && isOwner(userId) && parentWorkspaceExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid && parentWorkspaceExists(userId);
+        allow create: if isValidId(userId) && isValidId(siteId) &&
+          isOwner(userId) &&
+          isValidWebsite(incoming(), userId, siteId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+        allow update: if isValidId(userId) && isValidId(siteId) &&
+          isOwner(userId) &&
+          isValidWebsite(incoming(), userId, siteId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'url', 'apiKey', 'sortOrder', 'updatedAt']) &&
+          parentWorkspaceExists(userId);
+        allow delete: if isValidId(userId) && isValidId(siteId) && isOwner(userId) && parentWorkspaceExists(userId);
+      }
+
+      match /calendarDays/{dateKey} {
+        allow get: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId) && parentWorkspaceExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid && parentWorkspaceExists(userId);
+        allow create: if isValidId(userId) && isValidDateKey(dateKey) &&
+          isOwner(userId) &&
+          isValidCalendarDay(incoming(), userId, dateKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+        allow update: if isValidId(userId) && isValidDateKey(dateKey) &&
+          isOwner(userId) &&
+          isValidCalendarDay(incoming(), userId, dateKey) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalOrders', 'totalQuantity', 'totalAmount', 'productQuantities', 'productOrderCounts', 'updatedAt']) &&
+          parentWorkspaceExists(userId);
+        allow delete: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId) && parentWorkspaceExists(userId);
+      }
+
+      match /orderOverrides/{overrideDocId} {
+        allow get: if isValidId(userId) && isValidId(overrideDocId) && isOwner(userId) && parentWorkspaceExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid && parentWorkspaceExists(userId);
+        allow create: if isValidId(userId) && isValidId(overrideDocId) &&
+          isOwner(userId) &&
+          isValidOrderOverride(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+        allow update: if isValidId(userId) && isValidId(overrideDocId) &&
+          isOwner(userId) &&
+          isValidOrderOverride(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['groupId', 'groupName', 'productName', 'updatedAt']) &&
+          parentWorkspaceExists(userId);
+        allow delete: if isValidId(userId) && isValidId(overrideDocId) && isOwner(userId) && parentWorkspaceExists(userId);
+      }
+
+      match /manualOrders/{orderDocId} {
+        allow get: if isValidId(userId) && isValidId(orderDocId) && isOwner(userId) && parentWorkspaceExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid && parentWorkspaceExists(userId);
+        allow create: if isValidId(userId) && isValidId(orderDocId) &&
+          isOwner(userId) &&
+          isValidManualOrder(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+        allow update: if isValidId(userId) && isValidId(orderDocId) &&
+          isOwner(userId) &&
+          isValidManualOrder(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'rawDate',
+            'customerName',
+            'customerPhone',
+            'customerAddress',
+            'product',
+            'variant',
+            'source',
+            'status',
+            'amount',
+            'quantity',
+            'notes',
+            'pluginSiteId',
+            'manualProductGroupId',
+            'manualProductName',
+            'updatedAt'
+          ]) &&
+          parentWorkspaceExists(userId);
+        allow delete: if isValidId(userId) && isValidId(orderDocId) && isOwner(userId) && parentWorkspaceExists(userId);
+      }
+    }
+  }
+}
