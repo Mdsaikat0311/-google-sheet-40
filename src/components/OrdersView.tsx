@@ -577,6 +577,13 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   // Toggle 3: Status (Column J) Styles matching Google Sheet colors
   const getStatusBadgeStyle = (status: string) => {
     const s = (status || '').toLowerCase();
+    if (s.includes('incomp') || s.includes('ইনকমপ্লিট')) {
+      return {
+        label: status || 'Incomplete',
+        badge: 'bg-[#3d2410] text-[#fdba74] border-[#683c16]',
+        dot: 'bg-[#fb923c]',
+      };
+    }
     if (s.includes('comp') || s.includes('deliv') || s.includes('ডেলিভার্ড')) {
       return {
         label: status || 'Complete',
@@ -601,8 +608,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     if (s.includes('cancel') || s.includes('বাতিল') || s.includes('ক্যান্সেল')) {
       return {
         label: status || 'Cancel',
-        badge: 'bg-[#451014] text-[#f87171] border-[#782329]',
-        dot: 'bg-[#f87171]',
+        badge: 'bg-[#1e293b] text-[#cbd5e1] border-[#334155]',
+        dot: 'bg-[#94a3b8]',
       };
     }
     if (s.includes('review') || s.includes('রিভিউ')) {
