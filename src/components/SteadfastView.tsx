@@ -1631,16 +1631,6 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
                           </span>
                         )}
 
-                        {/* Source */}
-                        {rowSource && (
-                          <span
-                            className="text-[10px] sm:text-xs font-mono px-1.5 py-0.5 rounded bg-sky-950/70 text-sky-300 border border-sky-800/40 shrink-0 font-semibold"
-                            title="এই রো-তে সিলেক্ট করা সোর্স"
-                          >
-                            {rowSource}
-                          </span>
-                        )}
-
                         {/* Sent Courier Badge */}
                         {orderCourierInfo && (
                           <span
