@@ -22,7 +22,7 @@ const getSourceColor = (sourceName: string, index = 0): string => {
   return palette[index % palette.length];
 };
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Truck,
   RotateCcw,
@@ -52,6 +52,7 @@ import {
   Sparkles,
   PieChart,
   Instagram,
+  X,
 } from 'lucide-react';
 import { Order, Sheet1ProductReport } from '../types';
 import { fetchSheet1Reports, DEFAULT_SPREADSHEET_ID, getStoredSheetSources } from '../services/sheets';
@@ -220,11 +221,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [hoveredPieSource, setHoveredPieSource] = useState<string | null>(null);
   
-  // Selected product ID for full dedicated source detail page (when card is clicked)
+  // Selected product ID for floating source detail overlay (when card is clicked)
   const [selectedDetailProductId, setSelectedDetailProductId] = useState<string | null>(null);
   const [selectedDetailSourceTab, setSelectedDetailSourceTab] = useState<string>('ALL');
   const [selectedSourceTab, setSelectedSourceTab] = useState<string>('ALL');
-  
+  const detailScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!selectedDetailProductId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedDetailProductId(null);
+        setSelectedDetailSourceTab('ALL');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedDetailProductId]);
+
+  useEffect(() => {
+    if (selectedDetailProductId && detailScrollRef.current) {
+      detailScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [selectedDetailProductId, selectedDetailSourceTab]);
+
   const [activeTab, setActiveTab] = useState<'products' | 'sources'>('products');
   
   // Date Filtering State: defaults to 'today' as requested ("ata jeno auto sob somoy today sellect hoye thake")
@@ -1591,443 +1611,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
-      {/* Main Tab View 1: প্রতিটা প্রোডাক্ট এর জন্য আলাদা কার্ড বক্স ও সোর্স ডাটা পেজ */}
+      {/* Main Tab View 1: প্রতিটা প্রোডাক্ট এর জন্য আলাদা কার্ড বক্স */}
       {activeTab === 'products' && (
-        selectedDetailProductId && selectedProductDetail ? (
-          /* ========================================================
-             NEW PAGE: সোর্স ডাটা পেজ (কার্ড বা সোর্সে ক্লিক করলেই ওপেন হবে)
-             ======================================================== */
-          (() => {
-            const { targetOrders, prodStats, sourcesList } = getProductAnalytics(selectedProductDetail);
-            const allSourceTabs = configuredSources.map((srcName) => {
-              const found = sourcesList.find((s) => s.name.toLowerCase() === srcName.toLowerCase());
-              return {
-                name: srcName,
-                lead: found?.lead || 0,
-                orderCancel: found?.orderCancel || 0,
-                confirm: found?.confirm || 0,
-                confirmRate: found?.confirmRate || '0.0%',
-                delivery: found?.delivery || 0,
-                deliveryRate: found?.deliveryRate || '0.0%',
-                pending: found?.pending || 0,
-                pendingRate: found?.pendingRate || '0.0%',
-                partial: found?.partial || 0,
-                partialRate: found?.partialRate || '0.0%',
-                quantity: found?.quantity || 0,
-                cancel: found?.cancel || 0,
-                cancelRate: found?.cancelRate || '0.0%',
-                amount: found?.amount || 0,
-                sharePercent: found?.sharePercent || '0%',
-              };
-            });
-            // Put sources with > 0 leads first, then 0-lead configured sources
-            const sortedSourceTabs = [
-              ...allSourceTabs.filter((s) => s.lead > 0).sort((a, b) => b.lead - a.lead),
-              ...allSourceTabs.filter((s) => s.lead === 0),
-            ];
-            const activeDetailSourceObj =
-              selectedDetailSourceTab === 'ALL'
-                ? null
-                : allSourceTabs.find(
-                    (s) => s.name.toLowerCase() === selectedDetailSourceTab.toLowerCase()
-                  ) || null;
-            const visibleDetailSources = activeDetailSourceObj
-              ? [activeDetailSourceObj]
-              : sourcesList;
-            const detailSourceOrders =
-              selectedDetailSourceTab === 'ALL'
-                ? targetOrders
-                : targetOrders.filter(
-                    (o) =>
-                      normalizeOrderSource(o.source).toLowerCase() ===
-                      selectedDetailSourceTab.toLowerCase()
-                  );
-
-            return (
-              <div className="space-y-4">
-                {/* Dedicated Page Header with Back Button */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#12151f] border border-[#1e2436] p-3 sm:p-4 rounded-xl shadow-lg">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => {
-                        setSelectedDetailProductId(null);
-                        setSelectedDetailSourceTab('ALL');
-                      }}
-                      className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#1a2133] hover:bg-pink-600 border border-[#27324c] hover:border-pink-500 text-white text-xs font-bold shadow-sm transition-all group cursor-pointer"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-1 transition-transform" />
-                      <span>সব প্রোডাক্টে ফিরে যান</span>
-                    </button>
-                    <div className="h-5 w-px bg-[#262f44]" />
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-pink-600/20 via-purple-600/20 to-blue-600/20 border border-pink-500/30 flex items-center justify-center text-pink-400 font-bold text-xs shadow-inner">
-                        {selectedProductDetail.productName.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div>
-                        <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
-                          {selectedProductDetail.productName}
-                        </h3>
-                        <p className="text-[10px] text-gray-400">
-                          সোর্স ট্যাব থেকে প্রতিটা সোর্সের লিড, অর্ডার ও কনফার্ম দেখুন
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-pink-500/15 text-pink-300 border border-pink-500/30 font-semibold font-mono">
-                      {getDateFilterLabel()}
-                    </span>
-                    <button
-                      onClick={handleManualRefresh}
-                      disabled={refreshing || isSyncing}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a2030] hover:bg-[#232c42] border border-[#2d3852] text-white text-[11px] font-semibold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
-                      title="অর্ডার ট্যাব থেকে পুনরায় ডেটা রিফ্রেশ করুন"
-                    >
-                      <RefreshCw className={`w-3 h-3 text-pink-400 ${(refreshing || isSyncing) ? 'animate-spin' : ''}`} />
-                      <span>{(refreshing || isSyncing) ? 'সিঙ্ক হচ্ছে...' : 'রিয়েলটাইম রিফ্রেশ'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Floating/Sticky Source Filter Tabs Bar (OrdersView-style) */}
-                <div className="sticky top-0 z-20 bg-[#12151f]/95 backdrop-blur-md border border-[#252d44] rounded-xl p-2.5 shadow-xl space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-gray-400 px-1">
-                    <span className="font-semibold flex items-center gap-1.5">
-                      <Share2 className="w-3.5 h-3.5 text-pink-400" />
-                      <span>সোর্স অনুযায়ী ফিল্টার ({selectedProductDetail.productName}):</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-pink-300">
-                      মোট {configuredSources.length} টি সোর্স
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-0.5 px-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDetailSourceTab('ALL')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95 ${
-                        selectedDetailSourceTab === 'ALL'
-                          ? 'bg-[#152e35] text-[#7de3e0] border border-[#235863] shadow-sm font-semibold'
-                          : 'bg-[#1c1c24] text-gray-400 hover:text-gray-200 border border-[#272733]'
-                      }`}
-                    >
-                      <span>সব সোর্স</span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                          selectedDetailSourceTab === 'ALL'
-                            ? 'bg-[#235863]/60 text-[#7de3e0] font-bold'
-                            : 'bg-[#252533] text-gray-400'
-                        }`}
-                      >
-                        {prodStats.lead}
-                      </span>
-                    </button>
-
-                    {sortedSourceTabs.map((srcTab) => {
-                      const isActive =
-                        selectedDetailSourceTab.toLowerCase() === srcTab.name.toLowerCase();
-                      return (
-                        <button
-                          key={srcTab.name}
-                          type="button"
-                          onClick={() => setSelectedDetailSourceTab(srcTab.name)}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95 ${
-                            isActive
-                              ? 'bg-[#152e35] text-[#7de3e0] border border-[#235863] shadow-sm font-semibold'
-                              : 'bg-[#1c1c24] text-gray-400 hover:text-gray-200 border border-[#272733]'
-                          }`}
-                        >
-                          {getSourceIcon(srcTab.name)}
-                          <span>{srcTab.name}</span>
-                          <span
-                            className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                              isActive
-                                ? 'bg-[#235863]/60 text-[#7de3e0] font-bold'
-                                : srcTab.lead > 0
-                                ? 'bg-pink-500/20 text-pink-300 font-semibold'
-                                : 'bg-[#252533] text-gray-500'
-                            }`}
-                          >
-                            {srcTab.lead}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Product Overall Summary 7-Box Performance */}
-                <div className="bg-[#12151f] border border-[#1e2436] rounded-xl p-3 sm:p-3.5 shadow-md space-y-2">
-                  <div className="text-[11px] font-bold text-gray-300 uppercase tracking-wider flex items-center justify-between flex-wrap gap-2">
-                    <span className="flex items-center gap-1.5">
-                      <Package className="w-3.5 h-3.5 text-purple-400" />
-                      {selectedProductDetail.productName} এর সামগ্রিক পারফরম্যান্স ({getDateFilterLabel()}):
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-[11px] font-bold">
-                        লিড / অর্ডার: {prodStats.lead} টি <span className="text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-pink-500/15 text-pink-300 border border-pink-500/30 font-mono text-[11px] font-bold">
-                        কনফার্ম: {prodStats.confirm} টি
-                      </span>
-                      {prodStats.amount > 0 && (
-                        <span className="text-emerald-400 font-mono text-[11px] font-semibold">
-                          মোট বিক্রয়: ৳{prodStats.amount.toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
-                    {/* 1. Lead / Orders */}
-                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
-                      <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
-                      </span>
-                    </div>
-
-                    {/* 2. Confirm */}
-                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
-                      <span className="text-[10px] text-gray-400 font-medium block truncate">Confirm</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-pink-400 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.confirm} <span className="text-[10px] font-normal text-pink-300/80">({cleanRate(prodStats.confirmRate)})</span>
-                      </span>
-                    </div>
-
-                    {/* 3. Delivery */}
-                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
-                      <span className="text-[10px] text-gray-400 font-medium block truncate">Delivery</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-emerald-400 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.delivery} <span className="text-[10px] font-normal text-emerald-300/80">({cleanRate(prodStats.deliveryRate)})</span>
-                      </span>
-                    </div>
-
-                    {/* 4. Pending */}
-                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
-                      <span className="text-[10px] text-gray-400 font-medium block truncate">Pending</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-amber-400 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.pending} <span className="text-[10px] font-normal text-amber-300/80">({cleanRate(prodStats.pendingRate)})</span>
-                      </span>
-                    </div>
-
-                    {/* 5. Partial */}
-                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
-                      <span className="text-[10px] text-gray-400 font-medium block truncate">Partial</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-orange-400 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.partial} <span className="text-[10px] font-normal text-orange-300/80">({cleanRate(prodStats.partialRate)})</span>
-                      </span>
-                    </div>
-
-                    {/* 6. Quantity */}
-                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
-                      <span className="text-[10px] text-gray-400 font-medium block truncate">Quantity</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-cyan-300 mt-0.5 font-mono">{prodStats.quantity}</span>
-                    </div>
-
-                    {/* 7. Cancel */}
-                    <div className="bg-rose-500/20 border border-rose-500/40 rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px] col-span-2 sm:col-span-1">
-                      <span className="text-[10px] text-rose-300 font-medium block truncate">Cancel</span>
-                      <span className="text-xs sm:text-[13px] font-bold text-rose-300 mt-0.5 font-mono whitespace-nowrap">
-                        {prodStats.cancel} <span className="text-[10px] font-normal text-rose-200">({cleanRate(prodStats.cancelRate)})</span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* INDIVIDUAL SOURCE DATA BOXES */}
-                <div className="space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-1 border-b border-[#1e2436]">
-                    <div className="flex items-center gap-1.5">
-                      <Share2 className="w-3.5 h-3.5 text-pink-400" />
-                      <h4 className="text-xs sm:text-sm font-bold text-white tracking-tight">
-                        {activeDetailSourceObj
-                          ? `${activeDetailSourceObj.name} সোর্সের বিস্তারিত ডাটা (${selectedProductDetail.productName})`
-                          : `সোর্স ভিত্তিক আলাদা আলাদা ডাটা (${selectedProductDetail.productName})`}
-                      </h4>
-                    </div>
-                    <span className="text-[10px] text-gray-400 font-mono">
-                      {activeDetailSourceObj
-                        ? `${activeDetailSourceObj.lead} টি লিড • ${activeDetailSourceObj.confirm} টি কনফার্ম`
-                        : `মোট ${sourcesList.length} টি সক্রিয় সোর্স`}
-                    </span>
-                  </div>
-
-                  {visibleDetailSources.length === 0 ? (
-                    <div className="bg-[#121622] border border-dashed border-[#263047] rounded-xl p-6 text-center text-xs text-gray-400">
-                      এই প্রোডাক্টে ({getDateFilterLabel()}) কোনো সোর্স থেকে অর্ডার পাওয়া যায়নি।
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-2.5">
-                      {visibleDetailSources.map((src, srcIdx) => (
-                        <div
-                          key={src.name || srcIdx}
-                          onClick={() => setSelectedDetailSourceTab(src.name)}
-                          className="bg-[#121622] border border-[#20293d] hover:border-pink-500/40 rounded-xl p-2.5 sm:p-3 transition-all shadow-sm space-y-2 cursor-pointer"
-                        >
-                          {/* Source Header */}
-                          <div className="flex items-center justify-between pb-1.5 border-b border-[#1a2133]">
-                            <div className="flex items-center gap-2">
-                              <div className="w-6 h-6 rounded-md bg-[#1a2133] border border-[#2a3754] flex items-center justify-center">
-                                {getSourceIcon(src.name)}
-                              </div>
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h6 className="text-xs sm:text-sm font-bold text-white">
-                                  {src.name}
-                                </h6>
-                                <span className="text-[10px] text-gray-400 font-mono">
-                                  • শেয়ার: {src.sharePercent} {src.amount > 0 && `• ৳${src.amount.toLocaleString()}`}
-                                </span>
-                              </div>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/15 text-pink-300 border border-pink-500/30 font-mono">
-                              {src.lead} Leads
-                            </span>
-                          </div>
-
-                          {/* 7 Sleek Source Metric Boxes */}
-                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
-                            {/* 1. Lead */}
-                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
-                              <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
-                                {src.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {src.orderCancel})</span>
-                              </span>
-                            </div>
-
-                            {/* 2. Confirm */}
-                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
-                              <span className="text-[10px] text-gray-400 font-medium block truncate">Confirm</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-pink-400 mt-0.5 font-mono whitespace-nowrap">
-                                {src.confirm} <span className="text-[10px] font-normal text-pink-300/80">({cleanRate(src.confirmRate)})</span>
-                              </span>
-                            </div>
-
-                            {/* 3. Delivery */}
-                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
-                              <span className="text-[10px] text-gray-400 font-medium block truncate">Delivery</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-emerald-400 mt-0.5 font-mono whitespace-nowrap">
-                                {src.delivery} <span className="text-[10px] font-normal text-emerald-300/80">({cleanRate(src.deliveryRate)})</span>
-                              </span>
-                            </div>
-
-                            {/* 4. Pending */}
-                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
-                              <span className="text-[10px] text-gray-400 font-medium block truncate">Pending</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-amber-400 mt-0.5 font-mono whitespace-nowrap">
-                                {src.pending} <span className="text-[10px] font-normal text-amber-300/80">({cleanRate(src.pendingRate)})</span>
-                              </span>
-                            </div>
-
-                            {/* 5. Partial */}
-                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
-                              <span className="text-[10px] text-gray-400 font-medium block truncate">Partial</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-orange-400 mt-0.5 font-mono whitespace-nowrap">
-                                {src.partial} <span className="text-[10px] font-normal text-orange-300/80">({cleanRate(src.partialRate)})</span>
-                              </span>
-                            </div>
-
-                            {/* 6. Quantity */}
-                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
-                              <span className="text-[10px] text-gray-400 font-medium block truncate">Quantity</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-cyan-300 mt-0.5 font-mono">{src.quantity}</span>
-                            </div>
-
-                            {/* 7. Cancel */}
-                            <div className="bg-rose-500/20 border border-rose-500/40 rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px] col-span-2 sm:col-span-1">
-                              <span className="text-[10px] text-rose-300 font-medium block truncate">Cancel</span>
-                              <span className="text-xs sm:text-[13px] font-bold text-rose-300 mt-0.5 font-mono whitespace-nowrap">
-                                {src.cancel} <span className="text-[10px] font-normal text-rose-200">({cleanRate(src.cancelRate)})</span>
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Matching Orders List for Selected Source Tab (OrdersView-like preview) */}
-                {detailSourceOrders.length > 0 && (
-                  <div className="bg-[#12151f] border border-[#1e2436] rounded-xl p-3 sm:p-4 space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-[#1d2436] pb-2">
-                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <ShoppingBag className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>
-                          {selectedDetailSourceTab === 'ALL'
-                            ? `সকল সোর্সের অর্ডার তালিকা`
-                            : `${selectedDetailSourceTab} থেকে প্রাপ্ত অর্ডারসমূহ`}
-                        </span>
-                      </span>
-                      <span className="text-[11px] font-mono text-gray-400">
-                        {detailSourceOrders.length} টি অর্ডার
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                      {detailSourceOrders.map((ord, idx) => {
-                        const ordConf = isConfirmed(ord.status, ord.courierStatus, ord.deliveryStatus);
-                        const ordDel = isDelivered(ord.status, ord.courierStatus, ord.deliveryStatus);
-                        const ordCan = isCancelled(ord.status, ord.courierStatus, ord.deliveryStatus) || isOrderStatusCancelled(ord.status);
-                        return (
-                          <div
-                            key={`${ord.id}-${idx}`}
-                            className="bg-[#0d1018] border border-[#1c2334] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono font-bold text-pink-300 text-[11px]">
-                                  #{ord.id}
-                                </span>
-                                <span className="font-semibold text-white truncate max-w-[140px]">
-                                  {ord.customerName || 'গ্রাহক'}
-                                </span>
-                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-[#182032] text-gray-300 border border-[#24304a]">
-                                  {normalizeOrderSource(ord.source)}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-gray-400 font-mono truncate">
-                                {ord.customerPhone} • Qty: {Math.max(1, Number(ord.quantity) || 1)} • ৳{Number(ord.amount || ord.total || 0).toLocaleString()}
-                              </div>
-                            </div>
-                            <span
-                              className={`text-[10px] px-2 py-0.5 rounded-full font-semibold shrink-0 border ${
-                                ordDel
-                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                  : ordCan
-                                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                                  : ordConf
-                                  ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
-                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                              }`}
-                            >
-                              {ord.courierStatus && getColumnLCourierStatus(ord.courierStatus, ord.status, ord.deliveryStatus) !== 'none'
-                                ? ord.courierStatus
-                                : ord.status || 'Lead'}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Bottom Back Button */}
-                <div className="flex justify-center pt-1">
-                  <button
-                    onClick={() => {
-                      setSelectedDetailProductId(null);
-                      setSelectedDetailSourceTab('ALL');
-                    }}
-                    className="flex items-center gap-2 px-5 py-2 rounded-xl bg-[#1a2133] hover:bg-pink-600 border border-[#27324c] hover:border-pink-500 text-white text-xs sm:text-sm font-bold shadow-md transition-all group cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
-                    <span>সব প্রোডাক্টের তালিকায় ফিরে যান</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })()
-        ) : (
           /* ========================================================
              PRODUCT CARDS LIST (৭টি চিকন বক্স সহ স্লিম ও কমপ্যাক্ট কার্ড)
              ======================================================== */
@@ -2352,7 +1937,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
             )}
           </div>
-        )
       )}
 
       {/* Main Tab View 2: Sales Source Analytics with Top Floating Swipeable Source Tabs */}
@@ -3074,6 +2658,377 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       );
                     })
                   )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ========================================================
+          FLOATING SOURCE TAB OVERLAY (প্রোডাক্ট কার্ডে ক্লিক করলে উপরে ওপেন হবে)
+          ======================================================== */}
+      {selectedDetailProductId && selectedProductDetail && (() => {
+        const { prodStats, sourcesList } = getProductAnalytics(selectedProductDetail);
+        const allSourceTabs = configuredSources.map((srcName) => {
+          const found = sourcesList.find((s) => s.name.toLowerCase() === srcName.toLowerCase());
+          return {
+            name: srcName,
+            lead: found?.lead || 0,
+            orderCancel: found?.orderCancel || 0,
+            confirm: found?.confirm || 0,
+            confirmRate: found?.confirmRate || '0.0%',
+            delivery: found?.delivery || 0,
+            deliveryRate: found?.deliveryRate || '0.0%',
+            pending: found?.pending || 0,
+            pendingRate: found?.pendingRate || '0.0%',
+            partial: found?.partial || 0,
+            partialRate: found?.partialRate || '0.0%',
+            quantity: found?.quantity || 0,
+            cancel: found?.cancel || 0,
+            cancelRate: found?.cancelRate || '0.0%',
+            amount: found?.amount || 0,
+            sharePercent: found?.sharePercent || '0%',
+          };
+        });
+        const sortedSourceTabs = [
+          ...allSourceTabs.filter((s) => s.lead > 0).sort((a, b) => b.lead - a.lead),
+          ...allSourceTabs.filter((s) => s.lead === 0),
+        ];
+        const activeDetailSourceObj =
+          selectedDetailSourceTab === 'ALL'
+            ? null
+            : allSourceTabs.find(
+                (s) => s.name.toLowerCase() === selectedDetailSourceTab.toLowerCase()
+              ) || null;
+        const visibleDetailSources = activeDetailSourceObj
+          ? [activeDetailSourceObj]
+          : sourcesList;
+
+        const closeDetailOverlay = () => {
+          setSelectedDetailProductId(null);
+          setSelectedDetailSourceTab('ALL');
+        };
+
+        return (
+          <div
+            onClick={closeDetailOverlay}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-4 animate-fadeIn"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-5xl max-h-[92vh] bg-[#0e111a] border border-[#252d44] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            >
+              {/* Floating / Pinned Top Bar: Header + Source Tabs */}
+              <div className="shrink-0 z-20 bg-[#12151f]/95 backdrop-blur-md border-b border-[#252d44] p-3 sm:p-4 space-y-2.5 shadow-lg">
+                {/* Header Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={closeDetailOverlay}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2133] hover:bg-pink-600 border border-[#27324c] hover:border-pink-500 text-white text-xs font-bold shadow-sm transition-all group cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+                      <span>ফিরে যান</span>
+                    </button>
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-pink-600/20 via-purple-600/20 to-blue-600/20 border border-pink-500/30 flex items-center justify-center text-pink-400 font-bold text-xs shadow-inner shrink-0">
+                      {selectedProductDetail.productName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-bold text-white tracking-tight truncate">
+                        {selectedProductDetail.productName}
+                      </h3>
+                      <p className="text-[10px] text-gray-400 truncate">
+                        কোন সোর্স থেকে কয়টা অর্ডার এসেছে তা নিচে স্ক্রল করে দেখুন
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] px-2.5 py-1 rounded-lg bg-pink-500/15 text-pink-300 border border-pink-500/30 font-semibold font-mono">
+                      {getDateFilterLabel()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleManualRefresh}
+                      disabled={refreshing || isSyncing}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a2030] hover:bg-[#232c42] border border-[#2d3852] text-white text-[11px] font-semibold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                      title="অর্ডার ট্যাব থেকে পুনরায় ডেটা রিফ্রেশ করুন"
+                    >
+                      <RefreshCw className={`w-3 h-3 text-pink-400 ${(refreshing || isSyncing) ? 'animate-spin' : ''}`} />
+                      <span className="hidden sm:inline">{(refreshing || isSyncing) ? 'সিঙ্ক হচ্ছে...' : 'রিফ্রেশ'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeDetailOverlay}
+                      className="p-1.5 rounded-lg bg-[#1a2133] hover:bg-rose-600/80 border border-[#27324c] hover:border-rose-500 text-gray-300 hover:text-white transition-all cursor-pointer"
+                      title="বন্ধ করুন"
+                      aria-label="বন্ধ করুন"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Floating Source Filter Tabs Bar */}
+                <div className="space-y-1.5 pt-1 border-t border-[#1e2538]">
+                  <div className="flex items-center justify-between text-[11px] text-gray-400 px-0.5">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <Share2 className="w-3.5 h-3.5 text-pink-400" />
+                      <span>সোর্স অনুযায়ী অর্ডার ট্যাব:</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-pink-300">
+                      মোট {prodStats.lead} টি অর্ডার • {configuredSources.length} টি সোর্স
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-0.5 px-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDetailSourceTab('ALL')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95 ${
+                        selectedDetailSourceTab === 'ALL'
+                          ? 'bg-[#152e35] text-[#7de3e0] border border-[#235863] shadow-sm font-semibold'
+                          : 'bg-[#1c1c24] text-gray-400 hover:text-gray-200 border border-[#272733]'
+                      }`}
+                    >
+                      <span>সব সোর্স</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                          selectedDetailSourceTab === 'ALL'
+                            ? 'bg-[#235863]/60 text-[#7de3e0] font-bold'
+                            : 'bg-[#252533] text-gray-400'
+                        }`}
+                      >
+                        {prodStats.lead}
+                      </span>
+                    </button>
+
+                    {sortedSourceTabs.map((srcTab) => {
+                      const isActive =
+                        selectedDetailSourceTab.toLowerCase() === srcTab.name.toLowerCase();
+                      return (
+                        <button
+                          key={srcTab.name}
+                          type="button"
+                          onClick={() => setSelectedDetailSourceTab(srcTab.name)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95 ${
+                            isActive
+                              ? 'bg-[#152e35] text-[#7de3e0] border border-[#235863] shadow-sm font-semibold'
+                              : 'bg-[#1c1c24] text-gray-400 hover:text-gray-200 border border-[#272733]'
+                          }`}
+                        >
+                          {getSourceIcon(srcTab.name)}
+                          <span>{srcTab.name}</span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                              isActive
+                                ? 'bg-[#235863]/60 text-[#7de3e0] font-bold'
+                                : srcTab.lead > 0
+                                ? 'bg-pink-500/20 text-pink-300 font-semibold'
+                                : 'bg-[#252533] text-gray-500'
+                            }`}
+                          >
+                            {srcTab.lead}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Scrollable Content Area Inside Floating Tab Overlay */}
+              <div
+                ref={detailScrollRef}
+                className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-4"
+              >
+                {/* Product Overall Summary 7-Box Performance */}
+                <div className="bg-[#12151f] border border-[#1e2436] rounded-xl p-3 sm:p-3.5 shadow-md space-y-2">
+                  <div className="text-[11px] font-bold text-gray-300 uppercase tracking-wider flex items-center justify-between flex-wrap gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5 text-purple-400" />
+                      {selectedProductDetail.productName} এর সামগ্রিক পারফরম্যান্স ({getDateFilterLabel()}):
+                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-[11px] font-bold">
+                        লিড / অর্ডার: {prodStats.lead} টি <span className="text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-pink-500/15 text-pink-300 border border-pink-500/30 font-mono text-[11px] font-bold">
+                        কনফার্ম: {prodStats.confirm} টি
+                      </span>
+                      {prodStats.amount > 0 && (
+                        <span className="text-emerald-400 font-mono text-[11px] font-semibold">
+                          মোট বিক্রয়: ৳{prodStats.amount.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
+                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
+                      <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
+                        {prodStats.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {prodStats.orderCancel})</span>
+                      </span>
+                    </div>
+
+                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
+                      <span className="text-[10px] text-gray-400 font-medium block truncate">Confirm</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-pink-400 mt-0.5 font-mono whitespace-nowrap">
+                        {prodStats.confirm} <span className="text-[10px] font-normal text-pink-300/80">({cleanRate(prodStats.confirmRate)})</span>
+                      </span>
+                    </div>
+
+                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
+                      <span className="text-[10px] text-gray-400 font-medium block truncate">Delivery</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-emerald-400 mt-0.5 font-mono whitespace-nowrap">
+                        {prodStats.delivery} <span className="text-[10px] font-normal text-emerald-300/80">({cleanRate(prodStats.deliveryRate)})</span>
+                      </span>
+                    </div>
+
+                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
+                      <span className="text-[10px] text-gray-400 font-medium block truncate">Pending</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-amber-400 mt-0.5 font-mono whitespace-nowrap">
+                        {prodStats.pending} <span className="text-[10px] font-normal text-amber-300/80">({cleanRate(prodStats.pendingRate)})</span>
+                      </span>
+                    </div>
+
+                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
+                      <span className="text-[10px] text-gray-400 font-medium block truncate">Partial</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-orange-400 mt-0.5 font-mono whitespace-nowrap">
+                        {prodStats.partial} <span className="text-[10px] font-normal text-orange-300/80">({cleanRate(prodStats.partialRate)})</span>
+                      </span>
+                    </div>
+
+                    <div className="bg-[#141824] border border-[#20283c] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px]">
+                      <span className="text-[10px] text-gray-400 font-medium block truncate">Quantity</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-cyan-300 mt-0.5 font-mono">{prodStats.quantity}</span>
+                    </div>
+
+                    <div className="bg-rose-500/20 border border-rose-500/40 rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[42px] col-span-2 sm:col-span-1">
+                      <span className="text-[10px] text-rose-300 font-medium block truncate">Cancel</span>
+                      <span className="text-xs sm:text-[13px] font-bold text-rose-300 mt-0.5 font-mono whitespace-nowrap">
+                        {prodStats.cancel} <span className="text-[10px] font-normal text-rose-200">({cleanRate(prodStats.cancelRate)})</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* INDIVIDUAL SOURCE DATA BOXES */}
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-1 border-b border-[#1e2436]">
+                    <div className="flex items-center gap-1.5">
+                      <Share2 className="w-3.5 h-3.5 text-pink-400" />
+                      <h4 className="text-xs sm:text-sm font-bold text-white tracking-tight">
+                        {activeDetailSourceObj
+                          ? `${activeDetailSourceObj.name} সোর্সের বিস্তারিত ডাটা (${selectedProductDetail.productName})`
+                          : `সোর্স ভিত্তিক আলাদা আলাদা ডাটা (${selectedProductDetail.productName})`}
+                      </h4>
+                    </div>
+                    <span className="text-[10px] text-gray-400 font-mono">
+                      {activeDetailSourceObj
+                        ? `${activeDetailSourceObj.lead} টি অর্ডার • ${activeDetailSourceObj.confirm} টি কনফার্ম`
+                        : `মোট ${sourcesList.length} টি সক্রিয় সোর্স`}
+                    </span>
+                  </div>
+
+                  {visibleDetailSources.length === 0 ? (
+                    <div className="bg-[#121622] border border-dashed border-[#263047] rounded-xl p-6 text-center text-xs text-gray-400">
+                      এই প্রোডাক্টে ({getDateFilterLabel()}) কোনো সোর্স থেকে অর্ডার পাওয়া যায়নি।
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {visibleDetailSources.map((src, srcIdx) => (
+                        <div
+                          key={src.name || srcIdx}
+                          className="bg-[#121622] border border-[#20293d] rounded-xl p-2.5 sm:p-3 shadow-sm space-y-2"
+                        >
+                          {/* Source Header */}
+                          <div className="flex items-center justify-between pb-1.5 border-b border-[#1a2133]">
+                            <div className="flex items-center gap-2">
+                              <div className="w-6 h-6 rounded-md bg-[#1a2133] border border-[#2a3754] flex items-center justify-center">
+                                {getSourceIcon(src.name)}
+                              </div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h6 className="text-xs sm:text-sm font-bold text-white">
+                                  {src.name}
+                                </h6>
+                                <span className="text-[10px] text-gray-400 font-mono">
+                                  • শেয়ার: {src.sharePercent} {src.amount > 0 && `• ৳${src.amount.toLocaleString()}`}
+                                </span>
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/15 text-pink-300 border border-pink-500/30 font-mono">
+                              {src.lead} টি অর্ডার
+                            </span>
+                          </div>
+
+                          {/* 7 Sleek Source Metric Boxes */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2">
+                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
+                              <span className="text-[10px] text-gray-400 font-medium block truncate">Lead / অর্ডার</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-blue-400 mt-0.5 font-mono whitespace-nowrap">
+                                {src.lead} <span className="text-[10px] font-normal text-rose-300/90">(ক্যান্সেল: {src.orderCancel})</span>
+                              </span>
+                            </div>
+
+                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
+                              <span className="text-[10px] text-gray-400 font-medium block truncate">Confirm</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-pink-400 mt-0.5 font-mono whitespace-nowrap">
+                                {src.confirm} <span className="text-[10px] font-normal text-pink-300/80">({cleanRate(src.confirmRate)})</span>
+                              </span>
+                            </div>
+
+                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
+                              <span className="text-[10px] text-gray-400 font-medium block truncate">Delivery</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-emerald-400 mt-0.5 font-mono whitespace-nowrap">
+                                {src.delivery} <span className="text-[10px] font-normal text-emerald-300/80">({cleanRate(src.deliveryRate)})</span>
+                              </span>
+                            </div>
+
+                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
+                              <span className="text-[10px] text-gray-400 font-medium block truncate">Pending</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-amber-400 mt-0.5 font-mono whitespace-nowrap">
+                                {src.pending} <span className="text-[10px] font-normal text-amber-300/80">({cleanRate(src.pendingRate)})</span>
+                              </span>
+                            </div>
+
+                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
+                              <span className="text-[10px] text-gray-400 font-medium block truncate">Partial</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-orange-400 mt-0.5 font-mono whitespace-nowrap">
+                                {src.partial} <span className="text-[10px] font-normal text-orange-300/80">({cleanRate(src.partialRate)})</span>
+                              </span>
+                            </div>
+
+                            <div className="bg-[#0b0e16] border border-[#1a2236] rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px]">
+                              <span className="text-[10px] text-gray-400 font-medium block truncate">Quantity</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-cyan-300 mt-0.5 font-mono">{src.quantity}</span>
+                            </div>
+
+                            <div className="bg-rose-500/20 border border-rose-500/40 rounded-lg py-1 px-1.5 text-center flex flex-col justify-center min-h-[40px] col-span-2 sm:col-span-1">
+                              <span className="text-[10px] text-rose-300 font-medium block truncate">Cancel</span>
+                              <span className="text-xs sm:text-[13px] font-bold text-rose-300 mt-0.5 font-mono whitespace-nowrap">
+                                {src.cancel} <span className="text-[10px] font-normal text-rose-200">({cleanRate(src.cancelRate)})</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Bottom Close Button */}
+                <div className="flex justify-center pt-1 pb-2">
+                  <button
+                    type="button"
+                    onClick={closeDetailOverlay}
+                    className="flex items-center gap-2 px-5 py-2 rounded-xl bg-[#1a2133] hover:bg-pink-600 border border-[#27324c] hover:border-pink-500 text-white text-xs sm:text-sm font-bold shadow-md transition-all group cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
+                    <span>সব প্রোডাক্টের তালিকায় ফিরে যান</span>
+                  </button>
                 </div>
               </div>
             </div>
