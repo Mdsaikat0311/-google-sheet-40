@@ -1192,7 +1192,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </div>
 
               {/* Order Cards for this Date Group */}
-              <div className="space-y-1.5 sm:space-y-2">
+              <div className="space-y-2">
                 {group.items.map((order, index) => {
                   const orderKey = getOrderKey(order, index);
                   const statusStyle = getStatusBadgeStyle(order.status);
@@ -1204,7 +1204,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     <div
                       key={orderKey}
                       onClick={() => onSelectOrder(order)}
-                      className={`border rounded-lg sm:rounded-xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 shadow-xs transition-all cursor-pointer select-none relative ${
+                      className={`border rounded-xl px-3 py-2.5 sm:px-4 sm:py-3 shadow-xs transition-all cursor-pointer select-none relative ${
                         isDuplicatePhone
                           ? 'order-card-duplicate'
                           : 'bg-[#141419] hover:bg-[#181822] active:bg-[#1c1c28] border-[#232430] hover:border-[#383a4c]'
@@ -1212,54 +1212,55 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         activeDropdown?.orderKey === orderKey ? 'z-30' : 'z-0'
                       }`}
                     >
-                      {/* Top Meta Row: Date + Website Badge on a single ultra-compact line */}
-                      {(order.date || (activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId))) && (
-                        <div className="flex items-center gap-1.5 flex-nowrap min-w-0 mb-0.5">
-                          {order.date && (
-                            <span className="text-[9px] sm:text-[10px] text-gray-500/75 font-mono leading-none shrink-0 whitespace-nowrap select-none">
-                              {order.date}
-                            </span>
+                      {/* Upper Section: Top Two Lines on Left (Date/Website + Customer Name) | Actions Vertically Centered on Right */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
+                          {/* Top Meta Row: Date + Website Badge on a single line */}
+                          {(order.date || (activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId))) && (
+                            <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                              {order.date && (
+                                <span className="text-[11px] text-gray-500/90 font-mono leading-tight shrink-0 whitespace-nowrap select-none">
+                                  {order.date}
+                                </span>
+                              )}
+                              {activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId) && (
+                                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] leading-none px-1.5 py-0.5 rounded bg-[#1a1f30]/90 text-blue-300 border border-[#2a3452]/80 font-medium min-w-0 truncate">
+                                  <Globe className="w-2.5 h-2.5 shrink-0 text-blue-400" />
+                                  <span className="truncate">
+                                    {getSiteDisplayLabel(
+                                      getOrderSite(order) || {
+                                        name: order.pluginSiteName,
+                                        url: order.pluginSiteUrl,
+                                      },
+                                      order.pluginSiteId
+                                    )}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
                           )}
-                          {activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId) && (
-                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] leading-none px-1 py-0 rounded bg-[#1a1f30]/90 text-blue-300 border border-[#2a3452]/80 font-medium min-w-0 truncate">
-                              <Globe className="w-2 h-2 sm:w-2.5 sm:h-2.5 shrink-0 text-blue-400" />
-                              <span className="truncate">
-                                {getSiteDisplayLabel(
-                                  getOrderSite(order) || {
-                                    name: order.pluginSiteName,
-                                    url: order.pluginSiteUrl,
-                                  },
-                                  order.pluginSiteId
-                                )}
-                              </span>
-                            </span>
-                          )}
-                        </div>
-                      )}
 
-                      {/* Line 1: Name (Left) | Edit Pen & Order Status Change Dropdown (Right) */}
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="min-w-0 flex-1">
-                          <span className="font-semibold text-gray-100 text-xs sm:text-sm truncate block leading-tight">
+                          {/* Customer Name */}
+                          <span className="font-semibold text-gray-100 text-[15px] sm:text-base truncate block leading-tight">
                             {order.customerName || 'নামবিহীন'}
                             {order.columnG && (
-                              <span className="text-purple-300 font-mono ml-1 font-semibold text-[11px] sm:text-xs">
+                              <span className="text-purple-300 font-mono ml-1.5 font-semibold text-xs sm:text-sm">
                                 ({order.columnG})
                               </span>
                             )}
                           </span>
                         </div>
 
-                        {/* Actions on Right: Quick Edit Pen + Order Status Change Dropdown */}
-                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {/* Actions on Right: Quick Edit Pen + Order Status Change Dropdown (centered between top two lines) */}
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
                           {/* Quick Edit Pen Button */}
                           <button
                             type="button"
                             onClick={(e) => openEditModal(e, order)}
-                            className="p-1 sm:p-1.5 rounded-md sm:rounded-lg bg-[#1e2230] hover:bg-[#282e42] active:scale-95 text-pink-400 hover:text-pink-300 border border-[#2b334a] transition-all flex items-center justify-center cursor-pointer"
+                            className="p-2 rounded-lg bg-[#1e2230] hover:bg-[#282e42] active:scale-95 text-pink-400 hover:text-pink-300 border border-[#2b334a] transition-all flex items-center justify-center cursor-pointer"
                             title="অর্ডার এডিট করুন"
                           >
-                            <Edit3 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                            <Edit3 className="w-4 h-4" />
                           </button>
 
                           {/* Order Status Change Dropdown */}
@@ -1267,12 +1268,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                             <button
                               type="button"
                               onClick={(e) => toggleDropdown(e, orderKey, 'status')}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-[10px] sm:text-xs font-semibold border transition-all cursor-pointer active:scale-95 ${statusStyle.badge}`}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs sm:text-[13px] font-semibold border transition-all cursor-pointer active:scale-95 ${statusStyle.badge}`}
                               title="অর্ডার স্ট্যাটাস পরিবর্তন করুন"
                             >
-                              <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
-                              <span className="truncate max-w-[78px] sm:max-w-none">{statusStyle.label}</span>
-                              <ChevronDown className="w-2.5 h-2.5 sm:w-3 sm:h-3 opacity-70 shrink-0" />
+                              <span className={`w-2 h-2 rounded-full ${statusStyle.dot}`} />
+                              <span className="truncate max-w-[92px] sm:max-w-none">{statusStyle.label}</span>
+                              <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
                             </button>
 
                             {/* Dropdown Menu for Status */}
@@ -1308,23 +1309,23 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       </div>
 
                       {/* Line 2: No Sellect badge (only when unassigned) + Product Name | Courier Check Button | Price */}
-                      <div className="mt-1 flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           {(() => {
                             const resolvedGroup = resolveOrderToProductGroup(order, activeGroups);
                             const rawProduct = (order.product || '').trim();
 
                             if (!resolvedGroup) {
                               return (
-                                <div className="flex items-center gap-1 min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
                                   <span
-                                    className="shrink-0 text-[9px] sm:text-[10px] font-mono font-semibold px-1 py-0 rounded border bg-amber-950/50 text-amber-300 border-amber-600/40 leading-tight"
+                                    className="shrink-0 text-[10px] sm:text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded border bg-amber-950/50 text-amber-300 border-amber-600/40 leading-tight"
                                     title="কোনো মূল প্রোডাক্টে যুক্ত নয় — অটোমেটিক্যালি No Sellect"
                                   >
                                     No Sellect
                                   </span>
                                   {rawProduct && !isPlaceholderProduct(rawProduct) && (
-                                    <span className="text-gray-400 text-[10px] sm:text-xs truncate">
+                                    <span className="text-gray-300 text-xs sm:text-[13px] truncate">
                                       {rawProduct}
                                     </span>
                                   )}
@@ -1334,7 +1335,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
                             return (
                               <span
-                                className="text-gray-300 text-[11px] sm:text-xs font-medium truncate"
+                                className="text-gray-300 text-[13px] sm:text-sm font-medium truncate leading-snug"
                                 title={`যুক্ত প্রোডাক্ট: ${resolvedGroup.name}${resolvedGroup.invoice ? ` (Invoice: ${resolvedGroup.invoice})` : ''}`}
                               >
                                 {rawProduct || resolvedGroup.name}
@@ -1351,9 +1352,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                                   type="button"
                                   disabled
                                   onClick={(e) => e.stopPropagation()}
-                                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1d2030] text-purple-300 border border-purple-500/35 text-[9.5px] sm:text-[10.5px] font-semibold leading-none"
+                                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md bg-[#1d2030] text-purple-300 border border-purple-500/35 text-[10px] sm:text-[11px] font-semibold leading-none"
                                 >
-                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  <Loader2 className="w-3 h-3 animate-spin" />
                                   <span>চেক হচ্ছে...</span>
                                 </button>
                               );
@@ -1395,7 +1396,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => handleInlineCourierClick(e, order, orderKey)}
-                                  className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] sm:text-[10.5px] font-semibold leading-none transition-all cursor-pointer active:scale-95 ${badgeColors}`}
+                                  className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md border text-[10px] sm:text-[11px] font-semibold leading-none transition-all cursor-pointer active:scale-95 ${badgeColors}`}
                                   title="কোন কুরিয়ার থেকে কত অর্ডার এসেছে বিস্তারিত দেখতে ক্লিক করুন"
                                 >
                                   <span className="font-mono font-bold">
@@ -1412,17 +1413,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                               <button
                                 type="button"
                                 onClick={(e) => handleInlineCourierClick(e, order, orderKey)}
-                                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1d2030] hover:bg-purple-600/30 text-purple-300 border border-purple-500/35 text-[9.5px] sm:text-[10.5px] font-semibold leading-none transition-all cursor-pointer active:scale-95"
+                                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md bg-[#1d2030] hover:bg-purple-600/30 text-purple-300 border border-purple-500/35 text-[10px] sm:text-[11px] font-semibold leading-none transition-all cursor-pointer active:scale-95"
                                 title="কুরিয়ার হিস্ট্রি চেক করুন"
                               >
-                                <Truck className="w-2.5 h-2.5" />
+                                <Truck className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                                 <span>কুরিয়ার চেক</span>
                               </button>
                             );
                           })()}
                         </div>
 
-                        <div className="shrink-0 flex items-center gap-1 font-mono font-bold text-emerald-400 text-xs sm:text-sm tracking-tight">
+                        <div className="shrink-0 flex items-center gap-1 font-mono font-bold text-emerald-400 text-sm sm:text-base tracking-tight leading-none">
                           <span>{displayAmount}.00 BDT</span>
                         </div>
                       </div>
