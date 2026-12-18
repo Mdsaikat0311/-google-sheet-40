@@ -591,11 +591,11 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         dot: 'bg-[#60a5fa]',
       };
     }
-    if (s.includes('proc') || s.includes('প্রসেসিং')) {
+    if (s.includes('proc') || s.includes('প্রসেসিং') || s.replace(/[\s_-]+/g, '').includes('autosave')) {
       return {
-        label: status || 'Procecing',
-        badge: 'bg-[#064e3b] text-[#34d399] border-[#059669]',
-        dot: 'bg-[#34d399]',
+        label: s.replace(/[\s_-]+/g, '').includes('autosave') ? 'Procecing' : status || 'Procecing',
+        badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        dot: 'bg-emerald-400',
       };
     }
     if (s.includes('hold') || s.includes('হোল্ড')) {
@@ -1222,28 +1222,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       {/* Upper Section: Top Two Lines on Left (Date/Website + Customer Name) | Actions Vertically Centered on Right */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
-                          {/* Top Meta Row: Date + Website Badge on a single line */}
-                          {(order.date || (activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId))) && (
+                          {/* Top Meta Row: Date */}
+                          {order.date && (
                             <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
-                              {order.date && (
-                                <span className="text-[11px] text-gray-500/90 font-mono leading-tight shrink-0 whitespace-nowrap select-none">
-                                  {order.date}
-                                </span>
-                              )}
-                              {activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId) && (
-                                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] leading-none px-1.5 py-0.5 rounded bg-[#1a1f30]/90 text-blue-300 border border-[#2a3452]/80 font-medium min-w-0 truncate">
-                                  <Globe className="w-2.5 h-2.5 shrink-0 text-blue-400" />
-                                  <span className="truncate">
-                                    {getSiteDisplayLabel(
-                                      getOrderSite(order) || {
-                                        name: order.pluginSiteName,
-                                        url: order.pluginSiteUrl,
-                                      },
-                                      order.pluginSiteId
-                                    )}
-                                  </span>
-                                </span>
-                              )}
+                              <span className="text-[11px] text-gray-500/90 font-mono leading-tight shrink-0 whitespace-nowrap select-none">
+                                {order.date}
+                              </span>
                             </div>
                           )}
 
@@ -1264,10 +1248,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                           <button
                             type="button"
                             onClick={(e) => openEditModal(e, order)}
-                            className="p-2 rounded-lg bg-[#1e2230] hover:bg-[#282e42] active:scale-95 text-pink-400 hover:text-pink-300 border border-[#2b334a] transition-all flex items-center justify-center cursor-pointer"
+                            className="p-1.5 rounded-md bg-[#1e2230] hover:bg-[#282e42] active:scale-95 text-pink-400 hover:text-pink-300 border border-[#2b334a] transition-all flex items-center justify-center cursor-pointer"
                             title="অর্ডার এডিট করুন"
                           >
-                            <Edit3 className="w-4 h-4" />
+                            <Edit3 className="w-3 h-3" />
                           </button>
 
                           {/* Order Status Change Dropdown */}

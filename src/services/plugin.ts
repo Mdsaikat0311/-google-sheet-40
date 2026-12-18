@@ -596,6 +596,29 @@ export const normalizePluginOrder = (
     Number(raw?.rowIndex ?? raw?.wooId ?? raw?.woo_id ?? raw?.order_id ?? fallback?.rowIndex) ||
     numericFromId;
 
+  const rawStatusStr = String(raw?.status ?? raw?.order_status ?? fallback?.status ?? '').trim();
+  const rawStatusNorm = rawStatusStr.toLowerCase().replace(/[\s_-]+/g, '');
+  const rawWooStatus = String(
+    raw?.wooStatus ?? raw?.woo_status ?? raw?.wc_status ?? (fallback as any)?.wooStatus ?? ''
+  )
+    .trim()
+    .replace(/^wc-/i, '')
+    .toLowerCase();
+
+  let resolvedStatus = rawStatusStr || 'Pending';
+  if (rawStatusNorm.includes('autosave')) {
+    if (rawWooStatus === 'completed' || rawWooStatus === 'complete') resolvedStatus = 'Complete';
+    else if (rawWooStatus === 'cancelled' || rawWooStatus === 'cancel') resolvedStatus = 'Cancel';
+    else if (rawWooStatus === 'on-hold' || rawWooStatus === 'hold') resolvedStatus = 'Hold';
+    else if (rawWooStatus === 'pending') resolvedStatus = 'Pending';
+    else resolvedStatus = 'Procecing';
+  } else if (
+    rawStatusNorm.includes('incomp') &&
+    (rawWooStatus === 'processing' || rawWooStatus === 'procecing')
+  ) {
+    resolvedStatus = 'Procecing';
+  }
+
   return applyOrderProductOverride({
     ...(fallback || {}),
     ...(raw || {}),
@@ -609,7 +632,7 @@ export const normalizePluginOrder = (
     amount: finalAmount,
     total: parseOptionalNumber(raw?.total) ?? finalAmount,
     quantity: parseOptionalNumber(raw?.quantity ?? raw?.qty) ?? fallback?.quantity ?? 1,
-    status: (raw?.status ?? raw?.order_status ?? fallback?.status ?? 'Pending') as any,
+    status: resolvedStatus as any,
     notes: raw?.notes ?? raw?.note ?? raw?.customer_note ?? fallback?.notes,
     image: raw?.image ?? fallback?.image,
     trackingCode,
