@@ -21,8 +21,17 @@ export const getOrderDateString = (order: {
   rawDate?: string;
   createdAt?: string;
   date_created?: string;
+  created_at?: string;
+  date_created_gmt?: string;
 }): string | undefined => {
-  return order.rawDate || order.date || order.createdAt || order.date_created;
+  return (
+    order.rawDate ||
+    order.date ||
+    order.createdAt ||
+    order.date_created ||
+    order.created_at ||
+    order.date_created_gmt
+  );
 };
 
 /**
@@ -34,9 +43,18 @@ export const getOrderCalendarDateObj = (order: {
   rawDate?: string;
   createdAt?: string;
   date_created?: string;
+  created_at?: string;
+  date_created_gmt?: string;
   ts?: number | string;
 }): Date | null => {
-  const candidates = [order.rawDate, order.date, order.createdAt, order.date_created];
+  const candidates = [
+    order.rawDate,
+    order.date,
+    order.createdAt,
+    order.date_created,
+    order.created_at,
+    order.date_created_gmt,
+  ];
   for (const raw of candidates) {
     if (!raw) continue;
     const { dateObj } = parseAnyDateToTimestamp(raw);
@@ -95,7 +113,8 @@ export const parseAnyDateToTimestamp = (
   }
 
   // Extract date part before any space or 'T'
-  const [datePart, timePart] = s.split(/[ T]/);
+  const [rawDatePart, timePart] = s.split(/[ T]/);
+  const datePart = (rawDatePart || '').replace(/,+$/, '');
 
   // Parse segmented numeric dates: YYYY-MM-DD or DD/MM/YYYY or DD-MM-YY
   const segs = datePart.split(/[\/\-.]/).map(Number);

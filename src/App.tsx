@@ -83,8 +83,12 @@ import {
   pluginAutoHub,
   getPluginSites,
   savePluginSites,
+  SiteSyncStatus,
+  getLastSiteSyncStatuses,
   PLUGIN_SITES_CHANGED_EVENT,
+  PLUGIN_SITE_STATUS_EVENT,
 } from './services/plugin';
+import { getOrderCalendarDateObj } from './utils/dateGrouping';
 import {
   SavedCourierConfig,
   getSavedCouriers,
@@ -249,13 +253,14 @@ export default function App() {
           }
           return filtered.map((o: Order, idx: number) => {
             let id = String(o.id || '').trim();
-            if (!id || isDateLike(id) || seen.has(id)) {
+            const sitePrefix = o.pluginSiteId || 'main';
+            if (!id || isDateLike(id) || seen.has(`${sitePrefix}::${id}`)) {
               id = o.trackingCode || (o.rowIndex ? `INV-${1000 + o.rowIndex}` : `INV-${1001 + idx}`);
             }
-            while (seen.has(id)) {
+            while (seen.has(`${sitePrefix}::${id}`)) {
               id = `${id}-${idx + 1}`;
             }
-            seen.add(id);
+            seen.add(`${sitePrefix}::${id}`);
             return applyOrderProductOverride({ ...o, id });
           });
         }
@@ -272,6 +277,9 @@ export default function App() {
   }, [orders]);
 
   const [pluginCourierTab, setPluginCourierTab] = useState<CourierTabResult | null>(null);
+  const [siteSyncStatuses, setSiteSyncStatuses] = useState<Record<string, SiteSyncStatus>>(() =>
+    getLastSiteSyncStatuses()
+  );
 
   // Saved multi-courier API configurations (Steadfast, Carrybee, Pathao, RedX, Custom)
   const [savedCouriers, setSavedCouriers] = useState<SavedCourierConfig[]>(() => getSavedCouriers());
@@ -949,15 +957,25 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Listen to local website & order override change events for instant Firestore backup
+  // Listen to local website, site sync status & order override change events
   useEffect(() => {
     const onSitesChanged = () => setPluginSitesTick((n) => n + 1);
     const onOverridesChanged = () => setOrderOverridesTick((n) => n + 1);
+    const onSiteStatusesChanged = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, SiteSyncStatus>>)?.detail;
+      if (detail && typeof detail === 'object') {
+        setSiteSyncStatuses(detail);
+      } else {
+        setSiteSyncStatuses(getLastSiteSyncStatuses());
+      }
+    };
     window.addEventListener(PLUGIN_SITES_CHANGED_EVENT, onSitesChanged);
     window.addEventListener(ORDER_OVERRIDES_CHANGED_EVENT, onOverridesChanged);
+    window.addEventListener(PLUGIN_SITE_STATUS_EVENT, onSiteStatusesChanged);
     return () => {
       window.removeEventListener(PLUGIN_SITES_CHANGED_EVENT, onSitesChanged);
       window.removeEventListener(ORDER_OVERRIDES_CHANGED_EVENT, onOverridesChanged);
+      window.removeEventListener(PLUGIN_SITE_STATUS_EVENT, onSiteStatusesChanged);
     };
   }, []);
 
@@ -1469,7 +1487,7 @@ export default function App() {
     silent: boolean = false
   ) => {
     if (isSyncingInProgressRef.current) {
-      if (!silent) {
+      if (!silent || !pendingManualSyncRef.current) {
         pendingManualSyncRef.current = { targetSpreadsheetId, targetToken, targetTab, silent };
       }
       return;
@@ -1521,6 +1539,13 @@ export default function App() {
       const courierResult = await pluginGetCourierOrders().catch(() => null);
 
       const sheetResult = ordersSettled.value;
+      if (Array.isArray(sheetResult.siteStatuses)) {
+        const nextMap: Record<string, SiteSyncStatus> = {};
+        sheetResult.siteStatuses.forEach((st) => {
+          nextMap[st.siteId] = st;
+        });
+        setSiteSyncStatuses(nextMap);
+      }
       const siteErrors = sheetResult.siteErrors || [];
       const visibleRemoteOrders = (sheetResult.orders || []).filter((o) => !isRecentlyDeletedOrder(o));
 
@@ -1553,7 +1578,9 @@ export default function App() {
           finalMergedOrders = visibleRemoteOrders.map((remoteOrder) => {
             const key = getOrderCompositeKey(remoteOrder);
             const localOrder = prevMap.get(key);
-            const recent = recentUpdatesRef.current.get(key) || recentUpdatesRef.current.get(remoteOrder.id);
+            const recent =
+              recentUpdatesRef.current.get(key) ||
+              (!remoteOrder.pluginSiteId ? recentUpdatesRef.current.get(remoteOrder.id) : undefined);
             const hasRecentUpdate = recent && now - recent.time < 20000;
             const courierInfo =
               courierMetaMap.get(key) ||
@@ -1617,6 +1644,18 @@ export default function App() {
             if (po.isLocalOrder && !remoteKeySet.has(getOrderCompositeKey(po)) && !isRecentlyDeletedOrder(po)) {
               finalMergedOrders.push(applyOrderProductOverride(po, customProductGroups));
             }
+          });
+          const getSortMs = (o: any): number => {
+            const tsNum = Number(o?.ts);
+            if (Number.isFinite(tsNum) && tsNum > 0) return tsNum < 1e12 ? tsNum * 1000 : tsNum;
+            const dt = getOrderCalendarDateObj(o || {});
+            return dt ? dt.getTime() : 0;
+          };
+          finalMergedOrders.sort((a: any, b: any) => {
+            const ba = a.isBackup ? 1 : 0;
+            const bb = b.isBackup ? 1 : 0;
+            if (ba !== bb) return ba - bb;
+            return getSortMs(b) - getSortMs(a);
           });
           return finalMergedOrders;
         });
@@ -1757,7 +1796,7 @@ export default function App() {
 
   // Helper to isolate orders without collision
   const isSameOrder = (a: Order, b: Order) => {
-    if (a.pluginSiteId && b.pluginSiteId && a.pluginSiteId !== b.pluginSiteId) {
+    if ((a.pluginSiteId || 'main') !== (b.pluginSiteId || 'main')) {
       return false;
     }
     if (a.rowIndex !== undefined && a.rowIndex !== null && b.rowIndex !== undefined && b.rowIndex !== null) {
@@ -3759,6 +3798,8 @@ export default function App() {
               listProductNames={listProductNames}
               productGroups={customProductGroups}
               sheetSources={sheetSources}
+              siteStatuses={Object.values(siteSyncStatuses)}
+              onOpenSettings={() => setIsSheetSettingsOpen(true)}
             />
           )}
 

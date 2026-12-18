@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Search,
-  SlidersHorizontal,
   ChevronDown,
   ChevronRight,
   Check,
@@ -23,6 +22,8 @@ import {
   Trash2,
   Calendar,
   User,
+  AlertTriangle,
+  Settings,
 } from 'lucide-react';
 import { Order, OrderStatus, Product, Sheet3ProductEntry } from '../types';
 import { updateOrderCardViaAppsScript, buildOrderCardPayload, getStoredListProductNames, getStoredSheetSources } from '../services/sheets';
@@ -32,6 +33,13 @@ import {
   CourierHistoryResult,
   SharedCourierHistoryEntry,
   normalizePhoneKey,
+  PluginSiteConfig,
+  SiteSyncStatus,
+  getActivePluginSites,
+  getLastSiteSyncStatuses,
+  normalizeSiteUrl,
+  PLUGIN_SITES_CHANGED_EVENT,
+  PLUGIN_SITE_STATUS_EVENT,
 } from '../services/plugin';
 import {
   CustomProductGroup,
@@ -57,6 +65,21 @@ export const matchesProductFilter = (
 ): boolean => {
   const activeGroups = groups && groups.length > 0 ? groups : getCustomProductGroups();
   return matchesCustomProductFilter(order, filter, activeGroups);
+};
+
+const getSiteDisplayLabel = (site?: { name?: string; url?: string }, fallbackId?: string): string => {
+  const customName = String(site?.name || '').trim();
+  if (customName) return customName;
+  const rawUrl = String(site?.url || '').trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(normalizeSiteUrl(rawUrl));
+      return parsed.hostname.replace(/^www\./i, '') || rawUrl;
+    } catch {
+      return rawUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    }
+  }
+  return fallbackId || 'Website';
 };
 
 export interface OrdersViewProps {
@@ -113,6 +136,8 @@ export interface OrdersViewProps {
   listProductNames?: string[];
   productGroups?: CustomProductGroup[];
   sheetSources?: string[];
+  siteStatuses?: SiteSyncStatus[];
+  onOpenSettings?: () => void;
 }
 
 type DropdownType = 'variant' | 'source' | 'status';
@@ -139,6 +164,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   listProductNames,
   productGroups,
   sheetSources,
+  siteStatuses,
+  onOpenSettings,
 }) => {
   const activeGroups = useMemo(() => {
     return productGroups !== undefined ? productGroups : getCustomProductGroups();
@@ -147,8 +174,63 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'All' | 'Processing' | 'Completed' | 'On hold' | 'Cancelled' | 'Pending'>('All');
   const [selectedProductFilter, setSelectedProductFilter] = useState<string>('ALL');
+  const [selectedSiteFilter, setSelectedSiteFilter] = useState<string>('ALL');
+  const [activeSites, setActiveSites] = useState<PluginSiteConfig[]>(() => getActivePluginSites());
+  const [statusMap, setStatusMap] = useState<Record<string, SiteSyncStatus>>(() =>
+    getLastSiteSyncStatuses()
+  );
   const [isProductMenuOpen, setIsProductMenuOpen] = useState(false);
   const productMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const refreshSites = () => setActiveSites(getActivePluginSites());
+    const onSiteStatusesChanged = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, SiteSyncStatus>>)?.detail;
+      setStatusMap(detail && typeof detail === 'object' ? detail : getLastSiteSyncStatuses());
+    };
+    window.addEventListener(PLUGIN_SITES_CHANGED_EVENT, refreshSites);
+    window.addEventListener(PLUGIN_SITE_STATUS_EVENT, onSiteStatusesChanged);
+    return () => {
+      window.removeEventListener(PLUGIN_SITES_CHANGED_EVENT, refreshSites);
+      window.removeEventListener(PLUGIN_SITE_STATUS_EVENT, onSiteStatusesChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selectedSiteFilter !== 'ALL' && !activeSites.some((s) => s.id === selectedSiteFilter)) {
+      setSelectedSiteFilter('ALL');
+    }
+  }, [activeSites, selectedSiteFilter]);
+
+  const liveSiteStatuses = useMemo(() => {
+    const map = new Map<string, SiteSyncStatus>();
+    Object.values(statusMap).forEach((s) => {
+      if (s?.siteId) map.set(s.siteId, s);
+    });
+    (siteStatuses || []).forEach((s) => {
+      if (s?.siteId) map.set(s.siteId, s);
+    });
+    return map;
+  }, [statusMap, siteStatuses]);
+
+  const getOrderSite = (order: Order): PluginSiteConfig | undefined => {
+    if (order.pluginSiteId) {
+      const byId = activeSites.find((s) => s.id === order.pluginSiteId);
+      if (byId) return byId;
+    }
+    const normOrderUrl = normalizeSiteUrl(order.pluginSiteUrl || '');
+    if (normOrderUrl) {
+      const byUrl = activeSites.find((s) => normalizeSiteUrl(s.url) === normOrderUrl);
+      if (byUrl) return byUrl;
+    }
+    return undefined;
+  };
+
+  const getOrderSiteId = (order: Order): string => {
+    const matched = getOrderSite(order);
+    if (matched) return matched.id;
+    return order.pluginSiteId || normalizeSiteUrl(order.pluginSiteUrl || '') || '';
+  };
 
   // Isolated dropdown state: only ONE dropdown on ONE card can be open at a time
   const [activeDropdown, setActiveDropdown] = useState<{
@@ -555,17 +637,45 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     ];
   }, [activeGroups]);
 
+  const siteCounts = useMemo(() => {
+    const counts: Record<string, number> = { ALL: orders.length };
+    orders.forEach((o) => {
+      const sid = getOrderSiteId(o);
+      if (sid) counts[sid] = (counts[sid] || 0) + 1;
+    });
+    return counts;
+  }, [orders, activeSites]);
+
+  const failedSiteStatuses = useMemo(() => {
+    return activeSites
+      .map((site) => {
+        const st = liveSiteStatuses.get(site.id);
+        if (!st || st.ok) return null;
+        return {
+          siteId: site.id,
+          label: getSiteDisplayLabel(site, site.id),
+          error: st.error || 'সংযোগ ব্যর্থ হয়েছে',
+        };
+      })
+      .filter(Boolean) as Array<{ siteId: string; label: string; error: string }>;
+  }, [activeSites, liveSiteStatuses]);
+
+  const siteScopedOrders = useMemo(() => {
+    if (selectedSiteFilter === 'ALL') return orders;
+    return orders.filter((o) => getOrderSiteId(o) === selectedSiteFilter);
+  }, [orders, selectedSiteFilter, activeSites]);
+
   // Order counts per product
   const productCounts = useMemo(() => {
     const counts: Record<string, number> = {
-      ALL: orders.length,
+      ALL: siteScopedOrders.length,
       NO_SELLECT: 0,
     };
     productFilterTabs.forEach((tab) => {
       counts[tab.id] = 0;
     });
 
-    orders.forEach((order) => {
+    siteScopedOrders.forEach((order) => {
       if (matchesProductFilter(order, 'NO_SELLECT', activeGroups)) {
         counts.NO_SELLECT = (counts.NO_SELLECT || 0) + 1;
       }
@@ -579,14 +689,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     });
 
     return counts;
-  }, [orders, productFilterTabs, activeGroups]);
+  }, [siteScopedOrders, productFilterTabs, activeGroups]);
 
-  // Status counts for tabs (scoped to selected product filter)
+  // Status counts for tabs (scoped to selected website + product filter)
   const filterCounts = useMemo(() => {
     const scopedOrders =
       selectedProductFilter === 'ALL'
-        ? orders
-        : orders.filter((o) => matchesProductFilter(o, selectedProductFilter, activeGroups));
+        ? siteScopedOrders
+        : siteScopedOrders.filter((o) => matchesProductFilter(o, selectedProductFilter, activeGroups));
 
     const counts: Record<string, number> = {
       All: scopedOrders.length,
@@ -605,11 +715,11 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       else if (s.includes('pend') || s.includes('পেন্ডিং')) counts.Pending++;
     });
     return counts;
-  }, [orders, selectedProductFilter, activeGroups]);
+  }, [siteScopedOrders, selectedProductFilter, activeGroups]);
 
-  // Filter orders by selected product, search query, and order status
+  // Filter orders by selected website, product, search query, and order status
   const filteredOrders = useMemo(() => {
-    return orders.filter((order) => {
+    return siteScopedOrders.filter((order) => {
       // 1. Product Filter
       if (selectedProductFilter !== 'ALL') {
         if (!matchesProductFilter(order, selectedProductFilter, activeGroups)) {
@@ -626,7 +736,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         const matchProd = (order.product || '').toLowerCase().includes(q);
         const matchVariant = (order.variant || '').toLowerCase().includes(q);
         const matchAddr = (order.customerAddress || '').toLowerCase().includes(q);
-        if (!matchName && !matchPhone && !matchId && !matchProd && !matchVariant && !matchAddr) {
+        const matchSite = (order.pluginSiteName || order.pluginSiteUrl || '').toLowerCase().includes(q);
+        if (!matchName && !matchPhone && !matchId && !matchProd && !matchVariant && !matchAddr && !matchSite) {
           return false;
         }
       }
@@ -650,7 +761,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       }
       return true;
     });
-  }, [orders, selectedProductFilter, searchQuery, activeFilter, activeGroups]);
+  }, [siteScopedOrders, selectedProductFilter, searchQuery, activeFilter, activeGroups]);
 
   // Draw only the first part of a long list (the rest loads as you scroll): thousands of cards at once make every click slow
   const PAGE_STEP = 100;
@@ -658,7 +769,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     setVisibleCount(PAGE_STEP);
-  }, [selectedProductFilter, searchQuery, activeFilter]);
+  }, [selectedSiteFilter, selectedProductFilter, searchQuery, activeFilter]);
   const visibleOrders = useMemo(
     () => (filteredOrders.length > visibleCount ? filteredOrders.slice(0, visibleCount) : filteredOrders),
     [filteredOrders, visibleCount]
@@ -730,13 +841,87 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       {/* Top Header - Mobile Optimized */}
       <div className="bg-[#141419] border-b border-[#24242c] -mx-3 sm:-mx-6 -mt-3 sm:-mt-6 px-3.5 sm:px-6 py-2.5 sm:py-3.5 sticky top-0 z-20 shadow-md">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
-              Orders
-            </h1>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-[#1e202d] text-gray-400 font-mono border border-[#2b2d3d]">
-              {filteredOrders.length}
-            </span>
+          {/* Product Filter Dropdown in place of Orders title */}
+          <div className="relative min-w-0" ref={productMenuRef}>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                id="product-filter-toggle-btn"
+                onClick={() => setIsProductMenuOpen(!isProductMenuOpen)}
+                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#1a1b26] hover:bg-[#222436] border border-[#2d2f44] text-xs text-gray-200 transition-colors cursor-pointer active:scale-95 shadow-sm max-w-full min-w-0"
+                title="শিটের প্রোডাক্ট তালিকা"
+              >
+                <Package className="w-4 h-4 text-purple-400 shrink-0" />
+                <span className="font-semibold text-white truncate max-w-[115px] xs:max-w-[165px] sm:max-w-xs">
+                  {productFilterTabs.find((t) => t.id === selectedProductFilter)?.label ||
+                    (selectedProductFilter === 'ALL' ? 'All Products' : selectedProductFilter)}
+                </span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#27293d] text-purple-300 font-mono font-bold shrink-0">
+                  {productCounts[selectedProductFilter] ?? orders.length}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-200 shrink-0 ${
+                    isProductMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {selectedProductFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedProductFilter('ALL')}
+                  className="flex items-center justify-center p-1.5 rounded-lg bg-purple-950/50 hover:bg-purple-950/80 text-purple-300 border border-purple-800/50 cursor-pointer active:scale-95 shrink-0"
+                  title="সকল প্রোডাক্টে ফিরে যান"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {isProductMenuOpen && (
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-72 sm:w-80 bg-[#171722] border border-[#2e3046] rounded-xl p-2 shadow-2xl animate-fadeIn">
+                <div className="text-[11px] text-gray-400 font-medium px-2 py-1 mb-1 flex items-center justify-between border-b border-[#252738]">
+                  <span>শিটের প্রোডাক্ট তালিকা:</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsProductMenuOpen(false)}
+                    className="text-gray-400 hover:text-white p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                  {productFilterTabs.map((tab) => {
+                    const isSelected = selectedProductFilter === tab.id;
+                    const count = productCounts[tab.id] ?? 0;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedProductFilter(tab.id);
+                          setIsProductMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-left transition-all cursor-pointer active:scale-98 ${
+                          isSelected
+                            ? 'bg-purple-900/60 text-white border border-purple-500 shadow-sm font-semibold'
+                            : 'bg-[#1e1f2c] text-gray-300 hover:bg-[#27283a] hover:text-white border border-transparent'
+                        }`}
+                      >
+                        <span className="truncate">{tab.label}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono shrink-0 ${
+                            isSelected ? 'bg-purple-700 text-white font-bold' : 'bg-[#2b2c3d] text-gray-400'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5">
@@ -793,118 +978,71 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
           </div>
         )}
 
-        {/* Sub Header: Filter Label + Reset */}
-        <div className="mt-2 flex items-center justify-between">
-          <div className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
-            <span>{activeFilter === 'All' ? 'All orders' : activeFilter}</span>
-            {selectedProductFilter !== 'ALL' && (
-              <span className="text-purple-400 font-medium">
-                • {productFilterTabs.find((t) => t.id === selectedProductFilter)?.label || selectedProductFilter}
-              </span>
-            )}
-            <span className="text-gray-500 font-mono">({filteredOrders.length})</span>
-          </div>
-
-          {(activeFilter !== 'All' || selectedProductFilter !== 'ALL') && (
-            <button
-              onClick={() => {
-                setActiveFilter('All');
-                setSelectedProductFilter('ALL');
-              }}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#202028] hover:bg-[#282834] text-[11px] font-medium text-gray-300 border border-[#323240] transition-colors cursor-pointer active:scale-95"
-            >
-              <SlidersHorizontal className="w-3 h-3 text-gray-400" />
-              <span>Reset all filters</span>
-            </button>
-          )}
-        </div>
-
-        {/* Product Filter Selector Bar - Only dropdown button populated strictly from sheet */}
-        <div className="mt-2 relative" ref={productMenuRef}>
-          <div className="flex items-center gap-2">
-            {/* Dropdown Toggle Button - Only this remains */}
+        {/* Website Filter Bar (visible when 2+ websites are connected or any site has a sync error) */}
+        {(activeSites.length > 1 || failedSiteStatuses.length > 0) && (
+          <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none -mx-1 px-1">
             <button
               type="button"
-              id="product-filter-toggle-btn"
-              onClick={() => setIsProductMenuOpen(!isProductMenuOpen)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1a1b26] hover:bg-[#222436] border border-[#2d2f44] text-xs text-gray-200 transition-colors cursor-pointer active:scale-95 shadow-sm"
-              title="শিটের প্রোডাক্ট তালিকা"
+              onClick={() => setSelectedSiteFilter('ALL')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95 ${
+                selectedSiteFilter === 'ALL'
+                  ? 'bg-[#1a2238] text-blue-300 border border-blue-500/50 shadow-sm font-semibold'
+                  : 'bg-[#1a1b24] text-gray-400 hover:text-gray-200 border border-[#272836]'
+              }`}
             >
-              <Package className="w-4 h-4 text-purple-400 shrink-0" />
-              <span className="font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
-                {productFilterTabs.find((t) => t.id === selectedProductFilter)?.label ||
-                  (selectedProductFilter === 'ALL' ? 'All Products' : selectedProductFilter)}
-              </span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#27293d] text-purple-300 font-mono font-bold shrink-0">
-                {productCounts[selectedProductFilter] ?? orders.length}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-200 shrink-0 ${
-                  isProductMenuOpen ? 'rotate-180' : ''
+              <Globe className="w-3 h-3 shrink-0" />
+              <span>সব ওয়েবসাইট</span>
+              <span
+                className={`text-[10px] px-1.5 rounded-full font-mono ${
+                  selectedSiteFilter === 'ALL' ? 'bg-blue-500/25 text-blue-200 font-bold' : 'bg-[#252634] text-gray-400'
                 }`}
-              />
+              >
+                {siteCounts.ALL ?? orders.length}
+              </span>
             </button>
 
-            {/* Reset link if a product is selected */}
-            {selectedProductFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setSelectedProductFilter('ALL')}
-                className="flex items-center gap-1 text-[11px] font-semibold text-purple-400 hover:text-purple-300 px-2 py-1 rounded-lg bg-purple-950/40 hover:bg-purple-950/70 border border-purple-800/50 cursor-pointer active:scale-95"
-                title="সকল প্রোডাক্টে ফিরে যান"
-              >
-                <span>সব প্রোডাক্ট</span>
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-
-          {/* Expandable Product Dropdown Menu */}
-          {isProductMenuOpen && (
-            <div className="absolute left-0 top-full mt-1.5 z-40 w-72 sm:w-80 bg-[#171722] border border-[#2e3046] rounded-xl p-2 shadow-2xl animate-fadeIn">
-              <div className="text-[11px] text-gray-400 font-medium px-2 py-1 mb-1 flex items-center justify-between border-b border-[#252738]">
-                <span>শিটের প্রোডাক্ট তালিকা:</span>
+            {activeSites.map((site) => {
+              const isSelected = selectedSiteFilter === site.id;
+              const st = liveSiteStatuses.get(site.id);
+              const hasError = st ? !st.ok : false;
+              const count = siteCounts[site.id] ?? 0;
+              const label = getSiteDisplayLabel(site, site.id);
+              return (
                 <button
+                  key={site.id}
                   type="button"
-                  onClick={() => setIsProductMenuOpen(false)}
-                  className="text-gray-400 hover:text-white p-0.5 cursor-pointer"
+                  onClick={() => setSelectedSiteFilter(isSelected ? 'ALL' : site.id)}
+                  title={hasError && st?.error ? `${label}: ${st.error}` : `${label} (${site.url})`}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95 ${
+                    isSelected
+                      ? 'bg-[#152e35] text-[#7de3e0] border border-[#235863] shadow-sm font-semibold'
+                      : hasError
+                      ? 'bg-[#2a1518] text-red-300 border border-red-800/60 hover:border-red-600/80'
+                      : 'bg-[#1a1b24] text-gray-300 hover:text-white border border-[#272836]'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      hasError ? 'bg-red-400' : 'bg-emerald-400'
+                    }`}
+                  />
+                  <span className="truncate max-w-[140px]">{label}</span>
+                  <span
+                    className={`text-[10px] px-1.5 rounded-full font-mono ${
+                      isSelected
+                        ? 'bg-[#235863]/60 text-[#7de3e0] font-bold'
+                        : hasError
+                        ? 'bg-red-900/50 text-red-200'
+                        : 'bg-[#252634] text-gray-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
                 </button>
-              </div>
-              <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
-                {productFilterTabs.map((tab) => {
-                  const isSelected = selectedProductFilter === tab.id;
-                  const count = productCounts[tab.id] ?? 0;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedProductFilter(tab.id);
-                        setIsProductMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-left transition-all cursor-pointer active:scale-98 ${
-                        isSelected
-                          ? 'bg-purple-900/60 text-white border border-purple-500 shadow-sm font-semibold'
-                          : 'bg-[#1e1f2c] text-gray-300 hover:bg-[#27283a] hover:text-white border border-transparent'
-                      }`}
-                    >
-                      <span className="truncate">{tab.label}</span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono shrink-0 ${
-                          isSelected ? 'bg-purple-700 text-white font-bold' : 'bg-[#2b2c3d] text-gray-400'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Top Status Tabs with Counter Badges - Swipeable on mobile */}
         <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none -mx-1 px-1">
@@ -939,6 +1077,48 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         </div>
       </div>
 
+      {/* Per-Website Sync Error Banner */}
+      {failedSiteStatuses.length > 0 && (
+        <div className="bg-[#241317] border border-red-800/60 rounded-xl px-3.5 py-2.5 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 text-xs">
+              <div className="font-semibold text-red-200">
+                কিছু ওয়েবসাইট থেকে অর্ডার সিঙ্ক করা যায়নি:
+              </div>
+              <div className="mt-0.5 space-y-0.5 text-red-300/90">
+                {failedSiteStatuses.map((fs) => (
+                  <div key={fs.siteId} className="truncate">
+                    <span className="font-semibold text-red-200">{fs.label}:</span> {fs.error}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onSyncSheet}
+              disabled={isSyncing}
+              className="px-2.5 py-1 rounded-lg bg-red-900/50 hover:bg-red-800/70 border border-red-700/60 text-red-100 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>আবার সিঙ্ক</span>
+            </button>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-2.5 py-1 rounded-lg bg-[#1e1f2c] hover:bg-[#2a2b3d] border border-[#34364c] text-gray-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer active:scale-95"
+              >
+                <Settings className="w-3 h-3" />
+                <span>সেটিংস</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Orders List: Divided by Date (Today, Yesterday, Date) */}
       <div className="space-y-3">
         {filteredOrders.length === 0 ? (
@@ -946,22 +1126,36 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
             <Package className="w-10 h-10 text-gray-600 mx-auto mb-2" />
             <p className="text-sm font-semibold text-gray-300">কোনো অর্ডার পাওয়া যায়নি</p>
             <p className="text-xs text-gray-500 mt-1">
-              {selectedProductFilter !== 'ALL'
+              {selectedSiteFilter !== 'ALL'
+                ? `"${getSiteDisplayLabel(activeSites.find((s) => s.id === selectedSiteFilter), selectedSiteFilter)}" এ কোনো মিল পাওয়া যায়নি`
+                : selectedProductFilter !== 'ALL'
                 ? `"${productFilterTabs.find((t) => t.id === selectedProductFilter)?.label || selectedProductFilter}" এর কোনো অর্ডার নেই`
                 : searchQuery
                 ? 'ভিন্ন শব্দ দিয়ে খুঁজুন'
                 : 'নতুন অর্ডার তৈরি করতে উপরে চাপুন'}
             </p>
-            {selectedProductFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setSelectedProductFilter('ALL')}
-                className="mt-3 px-3 py-1.5 rounded-lg bg-purple-900/40 hover:bg-purple-900/60 border border-purple-700/50 text-purple-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer active:scale-95"
-              >
-                <Package className="w-3.5 h-3.5" />
-                <span>সকল প্রোডাক্টের অর্ডার দেখুন</span>
-              </button>
-            )}
+            <div className="mt-3 flex items-center justify-center gap-2 flex-wrap">
+              {selectedSiteFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSiteFilter('ALL')}
+                  className="px-3 py-1.5 rounded-lg bg-blue-900/40 hover:bg-blue-900/60 border border-blue-700/50 text-blue-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer active:scale-95"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>সব ওয়েবসাইটের অর্ডার দেখুন</span>
+                </button>
+              )}
+              {selectedProductFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedProductFilter('ALL')}
+                  className="px-3 py-1.5 rounded-lg bg-purple-900/40 hover:bg-purple-900/60 border border-purple-700/50 text-purple-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer active:scale-95"
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  <span>সকল প্রোডাক্টের অর্ডার দেখুন</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           groupItemsByDate(visibleOrders, (o) => o.date || (o as any).createdAt || o.rawDate).map((group) => (
@@ -998,7 +1192,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </div>
 
               {/* Order Cards for this Date Group */}
-              <div className="space-y-2 sm:space-y-2.5">
+              <div className="space-y-1.5 sm:space-y-2">
                 {group.items.map((order, index) => {
                   const orderKey = getOrderKey(order, index);
                   const statusStyle = getStatusBadgeStyle(order.status);
@@ -1010,7 +1204,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     <div
                       key={orderKey}
                       onClick={() => onSelectOrder(order)}
-                      className={`border rounded-xl p-3 sm:px-4 sm:py-3 shadow-xs transition-all cursor-pointer select-none relative ${
+                      className={`border rounded-lg sm:rounded-xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 shadow-xs transition-all cursor-pointer select-none relative ${
                         isDuplicatePhone
                           ? 'order-card-duplicate'
                           : 'bg-[#141419] hover:bg-[#181822] active:bg-[#1c1c28] border-[#232430] hover:border-[#383a4c]'
@@ -1018,18 +1212,38 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         activeDropdown?.orderKey === orderKey ? 'z-30' : 'z-0'
                       }`}
                     >
-                      {/* Line 1: Name & Date (Left) | Edit Pen & Order Status Change Dropdown (Right) */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1">
+                      {/* Top Meta Row: Date + Website Badge on a single ultra-compact line */}
+                      {(order.date || (activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId))) && (
+                        <div className="flex items-center gap-1.5 flex-nowrap min-w-0 mb-0.5">
                           {order.date && (
-                            <span className="text-[10px] text-gray-500/70 font-mono block leading-none mb-0.5 select-none">
+                            <span className="text-[9px] sm:text-[10px] text-gray-500/75 font-mono leading-none shrink-0 whitespace-nowrap select-none">
                               {order.date}
                             </span>
                           )}
-                          <span className="font-bold text-gray-100 text-sm sm:text-base truncate block">
+                          {activeSites.length > 1 && (order.pluginSiteName || order.pluginSiteUrl || order.pluginSiteId) && (
+                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] leading-none px-1 py-0 rounded bg-[#1a1f30]/90 text-blue-300 border border-[#2a3452]/80 font-medium min-w-0 truncate">
+                              <Globe className="w-2 h-2 sm:w-2.5 sm:h-2.5 shrink-0 text-blue-400" />
+                              <span className="truncate">
+                                {getSiteDisplayLabel(
+                                  getOrderSite(order) || {
+                                    name: order.pluginSiteName,
+                                    url: order.pluginSiteUrl,
+                                  },
+                                  order.pluginSiteId
+                                )}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Line 1: Name (Left) | Edit Pen & Order Status Change Dropdown (Right) */}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold text-gray-100 text-xs sm:text-sm truncate block leading-tight">
                             {order.customerName || 'নামবিহীন'}
                             {order.columnG && (
-                              <span className="text-purple-300 font-mono ml-1.5 font-semibold">
+                              <span className="text-purple-300 font-mono ml-1 font-semibold text-[11px] sm:text-xs">
                                 ({order.columnG})
                               </span>
                             )}
@@ -1037,15 +1251,15 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         </div>
 
                         {/* Actions on Right: Quick Edit Pen + Order Status Change Dropdown */}
-                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                           {/* Quick Edit Pen Button */}
                           <button
                             type="button"
                             onClick={(e) => openEditModal(e, order)}
-                            className="p-1.5 rounded-lg bg-[#1e2230] hover:bg-[#282e42] active:scale-95 text-pink-400 hover:text-pink-300 border border-[#2b334a] transition-all flex items-center justify-center cursor-pointer"
+                            className="p-1 sm:p-1.5 rounded-md sm:rounded-lg bg-[#1e2230] hover:bg-[#282e42] active:scale-95 text-pink-400 hover:text-pink-300 border border-[#2b334a] transition-all flex items-center justify-center cursor-pointer"
                             title="অর্ডার এডিট করুন"
                           >
-                            <Edit3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                            <Edit3 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                           </button>
 
                           {/* Order Status Change Dropdown */}
@@ -1053,12 +1267,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                             <button
                               type="button"
                               onClick={(e) => toggleDropdown(e, orderKey, 'status')}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer active:scale-95 ${statusStyle.badge}`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-[10px] sm:text-xs font-semibold border transition-all cursor-pointer active:scale-95 ${statusStyle.badge}`}
                               title="অর্ডার স্ট্যাটাস পরিবর্তন করুন"
                             >
                               <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
-                              <span className="truncate max-w-[85px] sm:max-w-none">{statusStyle.label}</span>
-                              <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                              <span className="truncate max-w-[78px] sm:max-w-none">{statusStyle.label}</span>
+                              <ChevronDown className="w-2.5 h-2.5 sm:w-3 sm:h-3 opacity-70 shrink-0" />
                             </button>
 
                             {/* Dropdown Menu for Status */}
@@ -1094,23 +1308,23 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       </div>
 
                       {/* Line 2: No Sellect badge (only when unassigned) + Product Name | Courier Check Button | Price */}
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+                      <div className="mt-1 flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
                           {(() => {
                             const resolvedGroup = resolveOrderToProductGroup(order, activeGroups);
                             const rawProduct = (order.product || '').trim();
 
                             if (!resolvedGroup) {
                               return (
-                                <div className="flex items-center gap-1.5 min-w-0">
+                                <div className="flex items-center gap-1 min-w-0">
                                   <span
-                                    className="shrink-0 text-[10px] sm:text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded border bg-amber-950/50 text-amber-300 border-amber-600/40"
+                                    className="shrink-0 text-[9px] sm:text-[10px] font-mono font-semibold px-1 py-0 rounded border bg-amber-950/50 text-amber-300 border-amber-600/40 leading-tight"
                                     title="কোনো মূল প্রোডাক্টে যুক্ত নয় — অটোমেটিক্যালি No Sellect"
                                   >
                                     No Sellect
                                   </span>
                                   {rawProduct && !isPlaceholderProduct(rawProduct) && (
-                                    <span className="text-gray-400 text-[11px] sm:text-xs truncate">
+                                    <span className="text-gray-400 text-[10px] sm:text-xs truncate">
                                       {rawProduct}
                                     </span>
                                   )}
@@ -1120,7 +1334,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
                             return (
                               <span
-                                className="text-gray-300 text-xs sm:text-sm font-medium truncate"
+                                className="text-gray-300 text-[11px] sm:text-xs font-medium truncate"
                                 title={`যুক্ত প্রোডাক্ট: ${resolvedGroup.name}${resolvedGroup.invoice ? ` (Invoice: ${resolvedGroup.invoice})` : ''}`}
                               >
                                 {rawProduct || resolvedGroup.name}
@@ -1137,9 +1351,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                                   type="button"
                                   disabled
                                   onClick={(e) => e.stopPropagation()}
-                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1d2030] text-purple-300 border border-purple-500/35 text-[10px] sm:text-[11px] font-semibold"
+                                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1d2030] text-purple-300 border border-purple-500/35 text-[9.5px] sm:text-[10.5px] font-semibold leading-none"
                                 >
-                                  <Loader2 className="w-2.5 h-2.5 sm:w-3 sm:h-3 animate-spin" />
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
                                   <span>চেক হচ্ছে...</span>
                                 </button>
                               );
@@ -1181,7 +1395,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => handleInlineCourierClick(e, order, orderKey)}
-                                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer active:scale-95 ${badgeColors}`}
+                                  className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] sm:text-[10.5px] font-semibold leading-none transition-all cursor-pointer active:scale-95 ${badgeColors}`}
                                   title="কোন কুরিয়ার থেকে কত অর্ডার এসেছে বিস্তারিত দেখতে ক্লিক করুন"
                                 >
                                   <span className="font-mono font-bold">
@@ -1198,17 +1412,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                               <button
                                 type="button"
                                 onClick={(e) => handleInlineCourierClick(e, order, orderKey)}
-                                className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1d2030] hover:bg-purple-600/30 text-purple-300 border border-purple-500/35 text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer active:scale-95"
+                                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1d2030] hover:bg-purple-600/30 text-purple-300 border border-purple-500/35 text-[9.5px] sm:text-[10.5px] font-semibold leading-none transition-all cursor-pointer active:scale-95"
                                 title="কুরিয়ার হিস্ট্রি চেক করুন"
                               >
-                                <Truck className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                                <Truck className="w-2.5 h-2.5" />
                                 <span>কুরিয়ার চেক</span>
                               </button>
                             );
                           })()}
                         </div>
 
-                        <div className="shrink-0 flex items-center gap-1 font-mono font-bold text-emerald-400 text-sm sm:text-base tracking-tight">
+                        <div className="shrink-0 flex items-center gap-1 font-mono font-bold text-emerald-400 text-xs sm:text-sm tracking-tight">
                           <span>{displayAmount}.00 BDT</span>
                         </div>
                       </div>
@@ -1588,30 +1802,6 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </div>
             )}
 
-            {/* Current Order Courier & Delivery Amount Summary */}
-            <div className="p-3 rounded-xl bg-purple-950/20 border border-purple-800/40 grid grid-cols-3 gap-2 text-center">
-              <div className="bg-[#111420] rounded-lg p-2 border border-[#23283b]">
-                <span className="text-[10px] text-gray-400 block">কুরিয়ার স্ট্যাটাস</span>
-                <span className="text-xs font-bold text-purple-300 capitalize truncate block mt-0.5">
-                  {liveCourierOrder.courierStatus || 'pending'}
-                </span>
-              </div>
-              <div className="bg-[#111420] rounded-lg p-2 border border-[#23283b]">
-                <span className="text-[10px] text-gray-400 block">ডেলিভারি অ্যামাউন্ট</span>
-                <span className="text-xs font-mono font-bold text-emerald-400 block mt-0.5">
-                  {liveCourierOrder.deliveryAmount !== undefined
-                    ? `৳${liveCourierOrder.deliveryAmount}`
-                    : 'আপডেট হয়নি'}
-                </span>
-              </div>
-              <div className="bg-[#111420] rounded-lg p-2 border border-[#23283b]">
-                <span className="text-[10px] text-gray-400 block">ট্র্যাকিং কোড</span>
-                <span className="text-[11px] font-mono text-cyan-300 truncate block mt-0.5">
-                  {liveCourierOrder.trackingCode || '—'}
-                </span>
-              </div>
-            </div>
-
             {/* Plugin Fraud/Courier History Stats (if returned from plugin) */}
             {sharedData?.fromPlugin && (
               <div className="space-y-2.5">
@@ -1745,7 +1935,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               ).length;
 
               return (
-                <div className="space-y-2">
+                <div className="pt-2 border-t border-[#232636]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-gray-300">
                       এই নম্বরের অর্ডার হিস্ট্রি ({matchingOrders.length} টি)
@@ -1754,36 +1944,6 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       ডেলি: <strong className="text-emerald-400">{delivCount}</strong> • বাতিল:{' '}
                       <strong className="text-rose-400">{cancelCount}</strong>
                     </span>
-                  </div>
-
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                    {matchingOrders.map((mo, idx) => (
-                      <div
-                        key={`${mo.id}-${idx}`}
-                        className="p-2.5 rounded-xl bg-[#181b28] border border-[#252a3d] flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-gray-200">
-                              #{mo.id}
-                            </span>
-                            <span className="text-[10px] text-gray-500 font-mono">{mo.date}</span>
-                          </div>
-                          <div className="text-[11px] text-gray-400 truncate mt-0.5">
-                            {mo.product}
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0 space-y-0.5">
-                          <div className="font-mono font-bold text-emerald-400 text-[11px]">
-                            ৳{mo.deliveryAmount !== undefined ? mo.deliveryAmount : mo.total || mo.amount}
-                          </div>
-                          <div className="text-[10px] px-1.5 py-0.5 rounded bg-purple-950/60 text-purple-300 border border-purple-700/40 capitalize">
-                            {mo.courierStatus || mo.status}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
                   </div>
                 </div>
               );

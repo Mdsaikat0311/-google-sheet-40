@@ -9,6 +9,7 @@ import {
   pluginVerify,
   pluginMeta,
   pluginReports,
+  SiteSyncStatus,
 } from './plugin';
 import {
   formatCourierRecipientName,
@@ -641,7 +642,7 @@ export const getSheetOrders = async (
   orders: Order[];
   tabName: string;
   changed?: boolean;
-  siteStatuses?: Array<{ siteId: string; name: string; url: string; ok: boolean; orderCount: number; error?: string }>;
+  siteStatuses?: SiteSyncStatus[];
   siteErrors?: Array<{ siteId: string; name: string; url: string; error: string }>;
 }> => {
   if (isPluginMode()) return pluginGetOrders(forceRefresh);

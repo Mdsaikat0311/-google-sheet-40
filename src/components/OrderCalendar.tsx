@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -9,9 +9,9 @@ import {
   Clock,
   LayoutGrid,
   ListFilter,
+  Globe,
 } from 'lucide-react';
 import { Order } from '../types';
-import { getStoredListProductNames } from '../services/sheets';
 import {
   CustomProductGroup,
   getCustomProductGroups,
@@ -19,6 +19,12 @@ import {
   normalizeProductKey,
   resolveOrderToProductGroup,
 } from '../services/productConfig';
+import {
+  PluginSiteConfig,
+  PLUGIN_SITES_CHANGED_EVENT,
+  getActivePluginSites,
+  normalizeSiteUrl,
+} from '../services/plugin';
 import { getOrderCalendarDateObj } from '../utils/dateGrouping';
 import { CalendarDaySnapshot } from '../services/firestoreBackup';
 
@@ -76,7 +82,9 @@ export const isOrderConfirmedForCalendar = (order?: Order | null): boolean => {
   const wooStatus = String((order as any).wooStatus || (order as any).woo_status || '')
     .trim()
     .toLowerCase();
-  if (wooStatus === 'completed' || wooStatus === 'complete') return true;
+  if (wooStatus === 'completed' || wooStatus === 'complete' || wooStatus === 'wc-completed') {
+    return true;
+  }
 
   const courierRaw = String(order.courierStatus || order.deliveryStatus || '')
     .trim()
@@ -111,6 +119,24 @@ interface OrderCalendarProps {
   backedUpCalendarDays?: Record<string, CalendarDaySnapshot>;
 }
 
+const getSiteDisplayLabel = (
+  site?: { name?: string; url?: string },
+  fallbackId?: string
+): string => {
+  const customName = String(site?.name || '').trim();
+  if (customName) return customName;
+  const rawUrl = String(site?.url || '').trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(normalizeSiteUrl(rawUrl));
+      return parsed.hostname.replace(/^www\./i, '') || rawUrl;
+    } catch {
+      return rawUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    }
+  }
+  return fallbackId || 'অন্যান্য';
+};
+
 export const OrderCalendar: React.FC<OrderCalendarProps> = ({
   orders,
   onSelectDate,
@@ -123,8 +149,69 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
   const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [productFilter, setProductFilter] = useState<string>('ALL');
+  const [selectedSiteFilter, setSelectedSiteFilter] = useState<string>('ALL');
+  const [activeSites, setActiveSites] = useState<PluginSiteConfig[]>(() => getActivePluginSites());
   // View mode toggle for mobile: 'grid' (Calendar Grid) or 'agenda' (Compact Date List)
   const [viewMode, setViewMode] = useState<'grid' | 'agenda'>('grid');
+
+  useEffect(() => {
+    const refreshSites = () => setActiveSites(getActivePluginSites());
+    window.addEventListener(PLUGIN_SITES_CHANGED_EVENT, refreshSites);
+    return () => window.removeEventListener(PLUGIN_SITES_CHANGED_EVENT, refreshSites);
+  }, []);
+
+  const getOrderSiteInfo = (order: Order): { siteId: string; label: string } => {
+    if (order.pluginSiteId) {
+      const byId = activeSites.find((s) => s.id === order.pluginSiteId);
+      if (byId) return { siteId: byId.id, label: getSiteDisplayLabel(byId, byId.id) };
+    }
+    const normOrderUrl = normalizeSiteUrl(order.pluginSiteUrl || '');
+    if (normOrderUrl) {
+      const byUrl = activeSites.find((s) => normalizeSiteUrl(s.url) === normOrderUrl);
+      if (byUrl) return { siteId: byUrl.id, label: getSiteDisplayLabel(byUrl, byUrl.id) };
+    }
+    const fallbackId = order.pluginSiteId || normOrderUrl || (order.isLocalOrder ? 'local' : 'other');
+    const fallbackLabel = order.isLocalOrder
+      ? 'ম্যানুয়াল / লোকাল'
+      : getSiteDisplayLabel({ name: order.pluginSiteName, url: order.pluginSiteUrl }, fallbackId);
+    return { siteId: fallbackId, label: fallbackLabel };
+  };
+
+  const { siteFilterEntries, totalConfirmedOrdersCount } = useMemo(() => {
+    const countsById = new Map<string, number>();
+    const labelById = new Map<string, string>();
+    let totalConfirmed = 0;
+    activeSites.forEach((site) => {
+      countsById.set(site.id, 0);
+      labelById.set(site.id, getSiteDisplayLabel(site, site.id));
+    });
+    orders.forEach((order) => {
+      if (!isOrderConfirmedForCalendar(order)) return;
+      totalConfirmed += 1;
+      const info = getOrderSiteInfo(order);
+      countsById.set(info.siteId, (countsById.get(info.siteId) || 0) + 1);
+      if (!labelById.has(info.siteId)) {
+        labelById.set(info.siteId, info.label);
+      }
+    });
+    return {
+      siteFilterEntries: Array.from(labelById.entries()).map(([id, label]) => ({
+        id,
+        label,
+        count: countsById.get(id) || 0,
+      })),
+      totalConfirmedOrdersCount: totalConfirmed,
+    };
+  }, [orders, activeSites]);
+
+  useEffect(() => {
+    if (
+      selectedSiteFilter !== 'ALL' &&
+      !siteFilterEntries.some((entry) => entry.id === selectedSiteFilter)
+    ) {
+      setSelectedSiteFilter('ALL');
+    }
+  }, [siteFilterEntries, selectedSiteFilter]);
 
   // Month navigation
   const prevMonth = () => {
@@ -159,7 +246,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
     return 'No Sellect';
   };
 
-  // Map orders by YYYY-MM-DD (Strictly Sheet2 Column J Complete orders only)
+  // Map Complete / Confirmed orders across ALL listed websites by YYYY-MM-DD
   const { dateOrderMap, totalOrdersCount, totalQuantityCount, activeDateList } = useMemo(() => {
     const map = new Map<
       string,
@@ -170,6 +257,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
         orders: Order[];
         productBreakdown: Record<string, number>;
         productQuantityBreakdown: Record<string, number>;
+        siteBreakdown: Record<string, number>;
         dateObj: Date;
       }
     >();
@@ -187,8 +275,13 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
         allLiveOrdersCountByDate[aKey] = (allLiveOrdersCountByDate[aKey] || 0) + 1;
       }
 
-      // 1. Confirmed / Complete / Delivered order check
+      // Only count Complete / Confirmed orders across all listed websites
       if (!isOrderConfirmedForCalendar(order)) {
+        return;
+      }
+
+      const siteInfo = getOrderSiteInfo(order);
+      if (selectedSiteFilter !== 'ALL' && siteInfo.siteId !== selectedSiteFilter) {
         return;
       }
 
@@ -222,6 +315,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
         orders: [],
         productBreakdown: {},
         productQuantityBreakdown: {},
+        siteBreakdown: {},
         dateObj,
       };
 
@@ -233,14 +327,15 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
       const pKey = getMappedProductName(order);
       existing.productBreakdown[pKey] = (existing.productBreakdown[pKey] || 0) + 1;
       existing.productQuantityBreakdown[pKey] = (existing.productQuantityBreakdown[pKey] || 0) + orderQty;
+      existing.siteBreakdown[siteInfo.label] = (existing.siteBreakdown[siteInfo.label] || 0) + 1;
 
       map.set(key, existing);
     });
 
-    // Merge permanently saved calendar snapshots:
-    // - Always show dates no longer in the live Orders tab
-    // - Also preserve fuller historical totals when live Orders only holds partial orders for that date
-    if (backedUpCalendarDays) {
+    // Merge permanently saved calendar snapshots when showing all listed websites:
+    // - Always show older dates no longer in the live Orders tab
+    // - Preserve fuller historical totals when live Orders only holds partial orders for that date
+    if (backedUpCalendarDays && selectedSiteFilter === 'ALL') {
       Object.values(backedUpCalendarDays).forEach((snap) => {
         if (!snap?.dateKey) return;
         const existingLive = map.get(snap.dateKey);
@@ -251,7 +346,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
           Number(snap.totalQuantity) > 0 ? 1 : 0
         );
         const liveHasAllOrders = snapOrdersTarget > 0 && allOrdersForDateInTab >= snapOrdersTarget;
-        if (existingLive && liveHasAllOrders) return;
+        if (liveHasAllOrders) return;
 
         const parts = snap.dateKey.split('-');
         if (parts.length !== 3) return;
@@ -333,6 +428,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
           orders: existingLive?.orders || [],
           productBreakdown: filteredOrderBreakdown,
           productQuantityBreakdown: filteredQtyBreakdown,
+          siteBreakdown: existingLive?.siteBreakdown || {},
           dateObj,
         });
       });
@@ -349,7 +445,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
       totalQuantityCount: totalQty,
       activeDateList: sortedList,
     };
-  }, [orders, productFilter, activeGroups, backedUpCalendarDays]);
+  }, [orders, productFilter, selectedSiteFilter, activeSites, activeGroups, backedUpCalendarDays]);
 
   // Calendar grid math
   const year = currentDate.getFullYear();
@@ -566,7 +662,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
                 <span className="text-[10px] sm:text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-1.5 sm:px-2 py-0.5 rounded-md font-semibold">
                   {monthStats.hasOrders
                     ? `${monthNamesBn[month]}: ${monthStats.monthTotalParcels} টি কনফার্ম অর্ডার`
-                    : 'কনফার্ম অর্ডার'}
+                    : '০ টি কনফার্ম অর্ডার'}
                 </span>
                 {overallCalendarStats.hasOrders ? (
                   <span
@@ -593,7 +689,7 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
                 )}
               </h3>
               <p className="text-[10px] sm:text-xs text-gray-400 truncate">
-                তারিখে ক্লিক করলে নিচে কোন প্রোডাক্টের কয়টা অর্ডার কনফার্ম হয়েছে তা দেখাবে
+                সব ওয়েবসাইটের কনফার্ম (Complete) অর্ডার — তারিখে ক্লিক করলে বিস্তারিত দেখাবে
               </p>
             </div>
           </div>
@@ -687,6 +783,48 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Row 3: Listed Websites Filter & Live Count Summary (visible when websites are listed) */}
+        {siteFilterEntries.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setSelectedSiteFilter('ALL')}
+              className={`px-2 py-1 rounded-lg text-[10px] sm:text-xs font-semibold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                selectedSiteFilter === 'ALL'
+                  ? 'bg-blue-600/25 text-blue-200 border border-blue-500/50'
+                  : 'bg-[#0c0e15] text-gray-300 hover:text-white border border-[#232b3e]'
+              }`}
+            >
+              <Globe className="w-3 h-3 text-blue-400 shrink-0" />
+              <span>সব ওয়েবসাইট</span>
+              <span className="px-1.5 py-0 rounded bg-black/30 text-[10px] font-mono font-bold">
+                {totalConfirmedOrdersCount}
+              </span>
+            </button>
+
+            {siteFilterEntries.map((entry) => {
+              const isSiteSelected = selectedSiteFilter === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => setSelectedSiteFilter(isSiteSelected ? 'ALL' : entry.id)}
+                  className={`px-2 py-1 rounded-lg text-[10px] sm:text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    isSiteSelected
+                      ? 'bg-[#152e35] text-[#7de3e0] border border-[#235863] font-semibold'
+                      : 'bg-[#0c0e15] text-gray-300 hover:text-white border border-[#232b3e]'
+                  }`}
+                >
+                  <span className="truncate max-w-[140px]">{entry.label}</span>
+                  <span className="px-1.5 py-0 rounded bg-black/30 text-[10px] font-mono font-bold">
+                    {entry.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* VIEW 1: Mobile-Optimized Responsive Calendar Grid */}
@@ -885,9 +1023,12 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
             </button>
           </div>
 
-          {/* Product Breakdown on this Date */}
+          {/* Product & Website Breakdown on this Date */}
           {selectedDetails ? (
             (() => {
+              const siteEntries = Object.entries(selectedDetails.siteBreakdown || {}).sort(
+                (a, b) => b[1] - a[1]
+              );
               const allProdNames = Array.from(
                 new Set([
                   ...Object.keys(selectedDetails.productBreakdown || {}),
@@ -906,47 +1047,73 @@ export const OrderCalendar: React.FC<OrderCalendarProps> = ({
               });
 
               return (
-                <div className="space-y-2">
-                  <span className="text-[11px] font-semibold text-gray-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-pink-400 shrink-0" />
-                    <span>কোন কোন প্রোডাক্টের কয়টা কনফার্ম অর্ডার:</span>
-                  </span>
-
-                  {allProdNames.length === 0 ? (
-                    <p className="text-xs text-gray-400 py-2">
-                      এই তারিখে প্রোডাক্টের বিস্তারিত হিসাব পাওয়া যায়নি।
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
-                      {allProdNames.map((pName) => {
-                        const pCount =
-                          selectedDetails.productBreakdown?.[pName] ??
-                          selectedDetails.productQuantityBreakdown?.[pName] ??
-                          0;
-                        const pQty = selectedDetails.productQuantityBreakdown?.[pName] ?? pCount;
-                        return (
+                <div className="space-y-3">
+                  {siteEntries.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-semibold text-gray-300 flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                        <span>কোন ওয়েবসাইটে কয়টা কনফার্ম অর্ডার:</span>
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {siteEntries.map(([siteName, siteCount]) => (
                           <div
-                            key={pName}
-                            className="bg-[#141824] border border-[#232b3e] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                            key={siteName}
+                            className="bg-[#121827] border border-[#24324d] rounded-lg px-2.5 py-1 flex items-center gap-2 text-xs"
                           >
-                            <span className="text-gray-100 font-semibold break-words min-w-0">
-                              {pName}
+                            <span className="text-blue-200 font-semibold truncate max-w-[180px]">
+                              {siteName}
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="text-pink-300 font-bold font-mono bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap">
-                                {pCount} টি অর্ডার
-                              </span>
-                              {pQty !== pCount && (
-                                <span className="text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded text-[10px] font-mono whitespace-nowrap">
-                                  {pQty} Qty
-                                </span>
-                              )}
-                            </div>
+                            <span className="text-white font-bold font-mono bg-blue-500/20 border border-blue-500/35 px-1.5 py-0.2 rounded text-[10px]">
+                              {siteCount} টি
+                            </span>
                           </div>
-                        );
-                      })}
+                        ))}
+                      </div>
                     </div>
                   )}
+
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-semibold text-gray-300 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                      <span>কোন কোন প্রোডাক্টের কয়টা কনফার্ম অর্ডার:</span>
+                    </span>
+
+                    {allProdNames.length === 0 ? (
+                      <p className="text-xs text-gray-400 py-2">
+                        এই তারিখে প্রোডাক্টের বিস্তারিত হিসাব পাওয়া যায়নি।
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
+                        {allProdNames.map((pName) => {
+                          const pCount =
+                            selectedDetails.productBreakdown?.[pName] ??
+                            selectedDetails.productQuantityBreakdown?.[pName] ??
+                            0;
+                          const pQty = selectedDetails.productQuantityBreakdown?.[pName] ?? pCount;
+                          return (
+                            <div
+                              key={pName}
+                              className="bg-[#141824] border border-[#232b3e] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="text-gray-100 font-semibold break-words min-w-0">
+                                {pName}
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-pink-300 font-bold font-mono bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap">
+                                  {pCount} টি অর্ডার
+                                </span>
+                                {pQty !== pCount && (
+                                  <span className="text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded text-[10px] font-mono whitespace-nowrap">
+                                    {pQty} Qty
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })()

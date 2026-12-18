@@ -280,12 +280,17 @@ export const ViewOrderModal: React.FC<ViewOrderModalProps> = ({
       String(order.courierStatus).trim() !== '' &&
       !/^(no[\s_-]*sel+|none|n\/a|-|--)$/i.test(String(order.courierStatus).trim())
   );
+  const hasValidCourierName = Boolean(
+    order.courierName &&
+      String(order.courierName).trim() !== '' &&
+      !/^(no[\s_-]*sel+|none|n\/a|-|--)$/i.test(String(order.courierName).trim())
+  );
   const hasCourierEntry = Boolean(
     isSteadfastSent ||
       hasValidTracking ||
       hasValidCourierStatus ||
       order.courierTab === 'today_entry' ||
-      Boolean(order.courierName && String(order.courierName).trim() !== '')
+      hasValidCourierName
   );
 
   const orderImage = getOrderImage(order);
@@ -1164,15 +1169,15 @@ export const ViewOrderModal: React.FC<ViewOrderModalProps> = ({
 
         {/* Footer with Delete and Close */}
         <div className="p-3.5 sm:p-4 border-t border-[#1c2232] bg-[#0e111a] flex items-center justify-between gap-2.5 flex-wrap">
-          {(onDeleteOrder || onDeleteCourierData) && (
+          {(onDeleteOrder || (onDeleteCourierData && hasCourierEntry)) && (
             <div className={confirmDelete ? 'w-full sm:w-auto flex-1' : ''}>
               {confirmDelete ? (
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <span className="text-[11px] text-amber-300 font-semibold shrink-0">
-                    কোনটি ডিলিট করবেন?
+                    {onDeleteCourierData && hasCourierEntry ? 'কোনটি ডিলিট করবেন?' : 'অর্ডারটি ডিলিট করবেন?'}
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {onDeleteCourierData && (
+                    {onDeleteCourierData && hasCourierEntry && (
                       <button
                         type="button"
                         onClick={() => setPendingDeleteAction('courier_only')}

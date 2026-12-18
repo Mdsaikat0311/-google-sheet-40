@@ -115,7 +115,9 @@ const isCompleteStatus = (orderOrStatus?: Order | string): boolean => {
   const wooStatus = String((order as any).wooStatus || (order as any).woo_status || '')
     .trim()
     .toLowerCase();
-  if (wooStatus === 'completed' || wooStatus === 'complete') return true;
+  if (wooStatus === 'completed' || wooStatus === 'complete' || wooStatus === 'wc-completed') {
+    return true;
+  }
   const courierRaw = String(order.courierStatus || order.deliveryStatus || '')
     .trim()
     .toLowerCase();

@@ -8,6 +8,7 @@ import {
   getOrderCourierInvoice,
   applyOrderProductOverride,
 } from './productConfig';
+import { getOrderCalendarDateObj } from '../utils/dateGrouping';
 
 /**
  * WooCommerce plugin connector ("AI Order Studio").
@@ -366,6 +367,21 @@ const pluginFetch = async (
     }
   }
 
+  // 4. Final fallback: direct browser ?rest_route= if proxy failed/was blocked and site is same/HTTPS
+  if (
+    !isMixedContent &&
+    (!attempt || !attempt.ok || (attempt.rawText.trim() !== '' && attempt.data === null))
+  ) {
+    try {
+      const directRestRes = await executePluginHttp(baseUrl, path, method, apiKey, body, false, true);
+      if (directRestRes.ok && directRestRes.data !== null) {
+        attempt = directRestRes;
+      }
+    } catch {
+      /* ignore fallback error and let original attempt/error propagate */
+    }
+  }
+
   if (!attempt) {
     const msg = transportErr?.message || 'ওয়েবসাইট থেকে উত্তর পাওয়া যায়নি';
     lastPluginError = msg;
@@ -613,12 +629,23 @@ const remember = (o: Order) => {
 
 const rawKey = (raw: any): string => String(raw?.orderId ?? raw?.rowIndex ?? raw?.id ?? '');
 
+const getOrderSortTimestamp = (order: any): number => {
+  const rawTs = Number(order?.ts);
+  if (Number.isFinite(rawTs) && rawTs > 0) {
+    return rawTs < 1e12 ? rawTs * 1000 : rawTs;
+  }
+  const dt = getOrderCalendarDateObj(order || {});
+  return dt ? dt.getTime() : 0;
+};
+
 const sortOrders = (arr: Order[]): Order[] =>
   arr.sort((a: any, b: any) => {
     const ba = a.isBackup ? 1 : 0;
     const bb = b.isBackup ? 1 : 0;
     if (ba !== bb) return ba - bb; // imported backup orders stay after the website orders, like before
-    return (Number(b.ts) || 0) - (Number(a.ts) || 0);
+    const diff = getOrderSortTimestamp(b) - getOrderSortTimestamp(a);
+    if (diff !== 0) return diff;
+    return (Number(b.rowIndex) || 0) - (Number(a.rowIndex) || 0);
   });
 
 const buildState = (site: PluginSiteConfig, rows: any[], cursor: number, bk: string, token: string): SiteState => {
@@ -633,14 +660,22 @@ const buildState = (site: PluginSiteConfig, rows: any[], cursor: number, bk: str
   return { map, sig, list: sortOrders(Array.from(map.values())), cursor, bk, token };
 };
 
+const extractOrdersPayload = (payload: any): any[] => {
+  if (Array.isArray(payload?.orders)) return payload.orders;
+  if (Array.isArray(payload?.data?.orders)) return payload.data.orders;
+  if (Array.isArray(payload?.data)) return payload.data;
+  if (Array.isArray(payload)) return payload;
+  return [];
+};
+
 /** Full read of a site: page 1 first, the remaining pages 3 at a time (instead of one after the other). */
 const fetchAllSiteOrders = async (site: PluginSiteConfig): Promise<SiteState> => {
   const first = await pluginFetch(`orders?page=1&per=500`, 'GET', undefined, site);
-  let rows: any[] = Array.isArray(first?.orders) ? first.orders.slice() : [];
-  const pages = Number(first?.pages) || 1;
-  const cursor = Number(first?.cursor) || 0;
-  const bk = String(first?.bk ?? '');
-  const token = String(first?.token || '');
+  let rows: any[] = extractOrdersPayload(first).slice();
+  const pages = Number(first?.pages ?? first?.data?.pages) || 1;
+  const cursor = Number(first?.cursor ?? first?.data?.cursor) || 0;
+  const bk = String(first?.bk ?? first?.data?.bk ?? '');
+  const token = String(first?.token ?? first?.data?.token ?? '');
   for (let p = 2; p <= pages; p += 3) {
     const batch: Promise<any>[] = [];
     for (let q = p; q < p + 3 && q <= pages; q++) {
@@ -648,7 +683,7 @@ const fetchAllSiteOrders = async (site: PluginSiteConfig): Promise<SiteState> =>
     }
     const got = await Promise.all(batch);
     got.forEach((d) => {
-      rows = rows.concat(d?.orders || []);
+      rows = rows.concat(extractOrdersPayload(d));
     });
   }
   return buildState(site, rows, cursor, bk, token);
@@ -778,6 +813,11 @@ export const pluginGetOrders = async (
     return { orders: [], tabName: 'WooCommerce', changed: true, siteStatuses: [], siteErrors: [] };
   }
 
+  const activeSiteIds = new Set(sites.map((s) => s.id));
+  Array.from(siteSyncStatusMap.keys()).forEach((id) => {
+    if (!activeSiteIds.has(id)) siteSyncStatusMap.delete(id);
+  });
+
   const results = await Promise.allSettled(sites.map((site) => syncSiteOrders(site, forceRefresh)));
 
   const mergedOrders: Order[] = [];
@@ -785,11 +825,13 @@ export const pluginGetOrders = async (
   const siteErrors: Array<{ siteId: string; name: string; url: string; error: string }> = [];
   let firstErr: any = null;
   let anyChanged = false;
+  let statusChanged = false;
   const now = Date.now();
 
   results.forEach((r, idx) => {
     const site = sites[idx];
     const displayName = site.name?.trim() || site.url;
+    const prevStatus = siteSyncStatusMap.get(site.id);
     if (r.status === 'fulfilled') {
       mergedOrders.push(...r.value.orders);
       if (r.value.changed) anyChanged = true;
@@ -801,21 +843,38 @@ export const pluginGetOrders = async (
         orderCount: r.value.orders.length,
         checkedAt: now,
       };
+      if (!prevStatus || prevStatus.ok !== st.ok || prevStatus.orderCount !== st.orderCount || prevStatus.error) {
+        statusChanged = true;
+      }
       siteStatuses.push(st);
       siteSyncStatusMap.set(site.id, st);
     } else {
       anyChanged = true;
       const errMsg = r.reason?.message || String(r.reason || 'সংযোগ ব্যর্থ হয়েছে');
       if (!firstErr) firstErr = r.reason;
+      // Keep previously cached orders for this site if a transient poll fails
+      const cachedState = siteStates.get(getSiteCacheKey(site));
+      const cachedList = cachedState?.list || [];
+      if (cachedList.length > 0) {
+        mergedOrders.push(...cachedList);
+      }
       const st: SiteSyncStatus = {
         siteId: site.id,
         name: displayName,
         url: site.url,
         ok: false,
-        orderCount: 0,
+        orderCount: cachedList.length,
         error: errMsg,
         checkedAt: now,
       };
+      if (
+        !prevStatus ||
+        prevStatus.ok !== st.ok ||
+        prevStatus.orderCount !== st.orderCount ||
+        prevStatus.error !== st.error
+      ) {
+        statusChanged = true;
+      }
       siteStatuses.push(st);
       siteSyncStatusMap.set(site.id, st);
       siteErrors.push({ siteId: site.id, name: displayName, url: site.url, error: errMsg });
@@ -827,6 +886,9 @@ export const pluginGetOrders = async (
     throw firstErr;
   }
 
+  // Sort merged orders globally across ALL connected websites so newest orders from every site appear first
+  sortOrders(mergedOrders);
+
   // the sites list itself (added / removed / edited site) also counts as a change
   const sitesSig = sites.map((s) => getSiteCacheKey(s)).join('|');
   if (sitesSig !== lastSitesSignature) {
@@ -835,7 +897,7 @@ export const pluginGetOrders = async (
   }
 
   // Status badges only need a refresh when something changed (avoids re-rendering the app every few seconds)
-  if (anyChanged || forceRefresh) emitSiteSyncStatuses();
+  if (anyChanged || forceRefresh || statusChanged) emitSiteSyncStatuses();
 
   if (anyChanged || forceRefresh) {
     orderCache.clear();
