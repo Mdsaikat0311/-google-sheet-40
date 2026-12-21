@@ -2067,8 +2067,138 @@ export interface SharedCourierHistoryEntry {
   checkedAt?: number;
 }
 
+const COURIER_COOLDOWN_STORAGE_KEY = 'aibd_courier_check_cooldown_v1';
+const RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000; // 30 min when a courier API hits its limit
+const TEMP_ERROR_COOLDOWN_MS = 5 * 60 * 1000; // 5 min for transient/blocked errors
+
+type CourierCooldownMap = Record<string, { until: number; reason: string }>;
+
+const readCourierCooldowns = (): CourierCooldownMap => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(COURIER_COOLDOWN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const cleaned: CourierCooldownMap = {};
+    Object.entries(parsed).forEach(([k, v]: [string, any]) => {
+      if (v && typeof v.until === 'number' && v.until > now) {
+        cleaned[k] = { until: v.until, reason: String(v.reason || '') };
+      }
+    });
+    return cleaned;
+  } catch {
+    return {};
+  }
+};
+
+const setCourierCooldown = (siteId: string, provider: string, reason: string, isRateLimit: boolean) => {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = readCourierCooldowns();
+    const ttl = isRateLimit ? RATE_LIMIT_COOLDOWN_MS : TEMP_ERROR_COOLDOWN_MS;
+    map[`${siteId || 'main'}::${provider}`] = {
+      until: Date.now() + ttl,
+      reason: String(reason || '').slice(0, 180),
+    };
+    localStorage.setItem(COURIER_COOLDOWN_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+};
+
+const isCourierOnCooldown = (siteId: string, provider: string): boolean => {
+  const map = readCourierCooldowns();
+  const entry = map[`${siteId || 'main'}::${provider}`];
+  return Boolean(entry && entry.until > Date.now());
+};
+
+const clearCourierCooldown = (siteId: string, provider: string) => {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = readCourierCooldowns();
+    const key = `${siteId || 'main'}::${provider}`;
+    if (map[key]) {
+      delete map[key];
+      localStorage.setItem(COURIER_COOLDOWN_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {}
+};
+
+const getCanonicalCourierProvider = (rawName: string): string => {
+  const s = String(rawName || '').toLowerCase().trim();
+  if (!s) return 'unknown';
+  if (s.includes('steadfast') || s.includes('packzy') || /^sf[\s\-_#\d(]/i.test(s) || s === 'sf') {
+    return 'steadfast';
+  }
+  if (s.includes('pathao') || s.includes('hermes')) return 'pathao';
+  if (s.includes('redx') || s.includes('red x') || s.includes('red-x')) return 'redx';
+  if (s.includes('carrybee') || s.includes('carry bee') || s.includes('carry-bee') || /^cb[\s\-_#\d(]/i.test(s)) {
+    return 'carrybee';
+  }
+  if (s.includes('paperfly') || s.includes('paper fly')) return 'paperfly';
+  if (s.includes('ecourier') || s.includes('e-courier') || s.includes('e courier')) return 'ecourier';
+  if (s.includes('sundarban')) return 'sundarban';
+  return s.replace(/[\s\-_#()0-9]+/g, '') || s;
+};
+
+const isLimitOrBlockedError = (msg?: string): boolean => {
+  const s = String(msg || '').toLowerCase();
+  return /429|limit|quota|rate|too many|exceed|block|exhaust|cap reached|daily|hourly|not allowed|forbidden|403|401|unauthorized|temporarily/.test(
+    s
+  );
+};
+
+const isMissingEndpointError = (msg?: string): boolean => {
+  return /no route|rest_no_route|HTTP 404/i.test(String(msg || ''));
+};
+
+const isFailedCourierEntry = (entry: any): { failed: boolean; reason: string; isLimit: boolean } => {
+  if (!entry || typeof entry !== 'object') {
+    return { failed: true, reason: 'Invalid courier response', isLimit: false };
+  }
+  const statusStr = String(entry.status ?? entry.state ?? '').toLowerCase().trim();
+  const msgStr = String(entry.message ?? entry.error ?? entry.reason ?? '').trim();
+  const explicitFail =
+    entry.ok === false ||
+    entry.success === false ||
+    entry.rate_limited === true ||
+    entry.rateLimited === true ||
+    entry.limit_reached === true ||
+    entry.limitReached === true ||
+    entry.blocked === true ||
+    Boolean(entry.error) ||
+    /^(error|err|fail|failed|limit|limited|rate_limit|rate_limited|blocked|quota|skip|skipped|timeout|unavailable|denied)$/.test(
+      statusStr
+    );
+  if (explicitFail) {
+    return {
+      failed: true,
+      reason: msgStr || statusStr || 'Courier check failed',
+      isLimit: entry.rate_limited === true || entry.limit_reached === true || isLimitOrBlockedError(msgStr || statusStr),
+    };
+  }
+  return { failed: false, reason: '', isLimit: false };
+};
+
+const dedupeCouriersByProvider = (list: CourierHistoryBreakdown[]): CourierHistoryBreakdown[] => {
+  const byProvider = new Map<string, CourierHistoryBreakdown>();
+  list.forEach((item) => {
+    const providerKey = getCanonicalCourierProvider(item.courier);
+    const existing = byProvider.get(providerKey);
+    if (!existing) {
+      byProvider.set(providerKey, item);
+    } else if (existing.total === 0 && item.total > 0) {
+      // Prefer the entry that actually returned parcel history over an empty duplicate account
+      byProvider.set(providerKey, item);
+    }
+  });
+  return Array.from(byProvider.values());
+};
+
 /**
  * Fetch customer courier history / fraud check report from the WooCommerce plugin by phone / order.
+ * Enforces 1 API check per courier provider and automatically fails over to another connected
+ * plugin site/account when a provider hits its rate limit or fails to return data.
  */
 export const pluginCheckCourierHistory = async (
   phone: string,
@@ -2077,228 +2207,398 @@ export const pluginCheckCourierHistory = async (
   const cleanPhone = String(phone || '').trim();
   const resolved = order ? resolveWooId(order) : { wooId: 0, site: getSiteForOrder() };
   const wooId = resolved.wooId;
-  const site = resolved.site;
-  let lastHistErr = '';
-  const qs = new URLSearchParams({
-    force: '1', // a click = fresh check; the result is then shared with the plugin screen (6h cache)
-    phone: cleanPhone,
-    ...(wooId ? { id: String(wooId), order_id: String(wooId) } : {}),
-    ...(order?.trackingCode ? { tracking_code: order.trackingCode } : {}),
-  }).toString();
+  const primarySite = resolved.site;
 
-  const body = {
-    phone: cleanPhone,
-    number: cleanPhone,
-    id: wooId || undefined,
-    order_id: wooId || order?.id || undefined,
-    ids: wooId ? [wooId] : [],
-    tracking_code: order?.trackingCode || undefined,
+  // Order connected sites: order's own site first, then backup connected sites for failover
+  const allSites = getActivePluginSites();
+  const orderedSites: PluginSiteConfig[] = [];
+  if (primarySite) orderedSites.push(primarySite);
+  allSites.forEach((s) => {
+    if (!orderedSites.some((o) => o.id === s.id)) {
+      orderedSites.push(s);
+    }
+  });
+
+  // Skip sites currently in whole-site cooldown (unless ALL sites are in cooldown)
+  const nonCooldownSites = orderedSites.filter((s) => !isCourierOnCooldown(s.id, '__all__'));
+  const candidateSites = nonCooldownSites.length > 0 ? nonCooldownSites : orderedSites;
+
+  let lastHistErr = '';
+  const resolvedByProvider = new Map<string, CourierHistoryBreakdown>();
+  const failedProviderReasons = new Map<string, string>();
+  const activeProvidersToRetry = new Set<string>();
+  let fallbackSummary: { t: number; d: number; x: number; r?: number } | null = null;
+  let collectedEvents: CourierHistoryResult['events'] = [];
+  let updatedOrderResult: Order | undefined;
+  let anySiteResponded = false;
+  let anySuccessFlag = false;
+  let lastMessage: string | undefined;
+
+  const parseCourierCounts = (obj: any) => {
+    const d =
+      parseOptionalNumber(
+        obj?.total_delivered ??
+          obj?.deliveredParcels ??
+          obj?.delivered_parcels ??
+          obj?.delivered ??
+          obj?.success_parcel ??
+          obj?.success_parcels ??
+          obj?.success ??
+          obj?.delivery
+      ) ?? 0;
+    const x =
+      parseOptionalNumber(
+        obj?.total_cancelled ??
+          obj?.total_cancel ??
+          obj?.cancelledParcels ??
+          obj?.cancelled_parcels ??
+          obj?.cancel_parcel ??
+          obj?.cancel_parcels ??
+          obj?.cancelled ??
+          obj?.cancel ??
+          obj?.returned ??
+          obj?.return_parcel
+      ) ?? 0;
+    const rawT = parseOptionalNumber(
+      obj?.total_parcels ??
+        obj?.totalParcels ??
+        obj?.total_parcel ??
+        obj?.total ??
+        obj?.parcels ??
+        obj?.total_orders ??
+        obj?.orders
+    );
+    const t = rawT !== undefined ? rawT : d + x > 0 ? d + x : 0;
+    const r = parseOptionalNumber(
+      obj?.success_rate ??
+        obj?.successRate ??
+        obj?.success_ratio ??
+        obj?.delivery_rate ??
+        obj?.ratio
+    );
+    return { t, d, x, r };
   };
 
-  const attempts: Array<() => Promise<any>> = [
-    () => pluginFetch(`courier-check?${qs}`, 'GET', undefined, site),
-    () => pluginFetch('courier-check', 'POST', body, site),
-    () => pluginFetch(`fraud-check?${qs}`, 'GET', undefined, site),
-    () => pluginFetch('fraud-check', 'POST', body, site),
-    () => pluginFetch(`courier/history?${qs}`, 'GET', undefined, site),
-    () => pluginFetch('courier/check', 'POST', body, site),
-    () => pluginFetch('steadfast/check', 'POST', body, site),
-    ...(wooId ? [() => pluginFetch(`orders/${wooId}/courier-status`, 'GET', undefined, site)] : []),
-  ];
+  for (let siteIdx = 0; siteIdx < candidateSites.length; siteIdx++) {
+    const site = candidateSites[siteIdx];
+    const isFailoverAttempt = siteIdx > 0;
+    const alreadyResolvedProviders = Array.from(resolvedByProvider.keys());
 
-  for (const attempt of attempts) {
-    try {
-      const res = await attempt();
-      if (!res) continue;
+    // If this is a backup site attempt and no provider failed or site 1 already returned clean data, stop immediately
+    if (isFailoverAttempt && activeProvidersToRetry.size === 0 && anySiteResponded) {
+      break;
+    }
 
-      const summary =
-        res.summary ||
-        res.stats ||
-        res.courierData?.summary ||
-        res.courier_data?.summary ||
-        res.data?.summary ||
-        res.data?.courierData?.summary ||
-        res.data ||
-        res;
+    const needOnly =
+      isFailoverAttempt && activeProvidersToRetry.size > 0
+        ? Array.from(activeProvidersToRetry)
+        : [];
+    const qsObj: Record<string, string> = {
+      force: '1', // a click = fresh check; the result is then shared with the plugin screen (6h cache)
+      phone: cleanPhone,
+      // Explicitly instruct plugin to check ONLY 1 API account per courier provider & fail over internally on limit
+      per_provider: '1',
+      max_per_provider: '1',
+      failover: '1',
+      dedupe_provider: '1',
+      ...(wooId && siteIdx === 0 ? { id: String(wooId), order_id: String(wooId) } : {}),
+      ...(order?.trackingCode && siteIdx === 0 ? { tracking_code: order.trackingCode } : {}),
+      ...(alreadyResolvedProviders.length > 0
+        ? { skip_providers: alreadyResolvedProviders.join(',') }
+        : {}),
+      ...(needOnly.length > 0 ? { only_providers: needOnly.join(',') } : {}),
+    };
+    const qs = new URLSearchParams(qsObj).toString();
 
-      const parseCourierCounts = (obj: any) => {
-        const d =
-          parseOptionalNumber(
-            obj?.total_delivered ??
-              obj?.deliveredParcels ??
-              obj?.delivered_parcels ??
-              obj?.delivered ??
-              obj?.success_parcel ??
-              obj?.success_parcels ??
-              obj?.success ??
-              obj?.delivery
-          ) ?? 0;
-        const x =
-          parseOptionalNumber(
-            obj?.total_cancelled ??
-              obj?.total_cancel ??
-              obj?.cancelledParcels ??
-              obj?.cancelled_parcels ??
-              obj?.cancel_parcel ??
-              obj?.cancel_parcels ??
-              obj?.cancelled ??
-              obj?.cancel ??
-              obj?.returned ??
-              obj?.return_parcel
-          ) ?? 0;
-        const rawT = parseOptionalNumber(
-          obj?.total_parcels ??
-            obj?.totalParcels ??
-            obj?.total_parcel ??
-            obj?.total ??
-            obj?.parcels ??
-            obj?.total_orders ??
-            obj?.orders
-        );
-        const t = rawT !== undefined ? rawT : d + x > 0 ? d + x : 0;
-        const r = parseOptionalNumber(
-          obj?.success_rate ??
-            obj?.successRate ??
-            obj?.success_ratio ??
-            obj?.delivery_rate ??
-            obj?.ratio
-        );
-        return { t, d, x, r };
-      };
+    const body = {
+      phone: cleanPhone,
+      number: cleanPhone,
+      per_provider: 1,
+      max_per_provider: 1,
+      failover: true,
+      dedupe_provider: true,
+      ...(alreadyResolvedProviders.length > 0 ? { skip_providers: alreadyResolvedProviders } : {}),
+      ...(needOnly.length > 0 ? { only_providers: needOnly } : {}),
+      id: siteIdx === 0 ? wooId || undefined : undefined,
+      order_id: siteIdx === 0 ? wooId || order?.id || undefined : undefined,
+      ids: siteIdx === 0 && wooId ? [wooId] : [],
+      tracking_code: siteIdx === 0 ? order?.trackingCode || undefined : undefined,
+    };
 
-      const topCounts = parseCourierCounts(summary);
-      let totalParcels = topCounts.t;
-      let deliveredParcels = topCounts.d;
-      let cancelledParcels = topCounts.x;
+    const attempts: Array<() => Promise<any>> = [
+      () => pluginFetch(`courier-check?${qs}`, 'GET', undefined, site),
+      () => pluginFetch('courier-check', 'POST', body, site),
+      () => pluginFetch(`fraud-check?${qs}`, 'GET', undefined, site),
+      () => pluginFetch('fraud-check', 'POST', body, site),
+      () => pluginFetch(`courier/history?${qs}`, 'GET', undefined, site),
+      () => pluginFetch('courier/check', 'POST', body, site),
+      () => pluginFetch('steadfast/check', 'POST', body, site),
+      ...(wooId && siteIdx === 0
+        ? [() => pluginFetch(`orders/${wooId}/courier-status`, 'GET', undefined, site)]
+        : []),
+    ];
 
-      const couriers: CourierHistoryBreakdown[] = [];
-      let courierSource =
-        res.couriers ||
-        res.breakdown ||
-        res.courierData ||
-        res.courier_data ||
-        summary?.couriers ||
-        summary?.courierData ||
-        summary?.courier_data ||
-        res.data?.couriers ||
-        res.data?.courierData;
+    let siteHandled = false;
+    let siteErrorMsg = '';
 
-      if (!courierSource && typeof res === 'object') {
-        const candidateObj = res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : res;
-        const extracted: Record<string, any> = {};
-        Object.entries(candidateObj).forEach(([k, v]: [string, any]) => {
-          if (k === 'summary' || k === 'stats' || k === 'order' || !v || typeof v !== 'object' || Array.isArray(v)) return;
-          if (
-            v.total !== undefined ||
-            v.total_parcel !== undefined ||
-            v.total_parcels !== undefined ||
-            v.delivered !== undefined ||
-            v.success !== undefined ||
-            v.success_parcel !== undefined ||
-            v.cancelled !== undefined ||
-            v.cancel !== undefined ||
-            v.cancel_parcel !== undefined
-          ) {
-            extracted[k] = v;
+    for (const attempt of attempts) {
+      try {
+        const res = await attempt();
+        if (!res) continue;
+
+        // If plugin explicitly signals a rate-limit/error response without data, fail over to next site instead of hammering more endpoints
+        if (
+          res.success === false &&
+          !res.couriers &&
+          !res.breakdown &&
+          !res.courierData &&
+          !res.courier_data &&
+          !res.data?.couriers
+        ) {
+          siteErrorMsg = String(res.message || res.error || 'Courier check failed');
+          lastHistErr = siteErrorMsg;
+          setCourierCooldown(site.id, '__all__', siteErrorMsg, isLimitOrBlockedError(siteErrorMsg));
+          break;
+        }
+
+        const summary =
+          res.summary ||
+          res.stats ||
+          res.courierData?.summary ||
+          res.courier_data?.summary ||
+          res.data?.summary ||
+          res.data?.courierData?.summary ||
+          res.data ||
+          res;
+
+        const topCounts = parseCourierCounts(summary);
+
+        let courierSource =
+          res.couriers ||
+          res.breakdown ||
+          res.courierData ||
+          res.courier_data ||
+          summary?.couriers ||
+          summary?.courierData ||
+          summary?.courier_data ||
+          res.data?.couriers ||
+          res.data?.courierData;
+
+        if (!courierSource && typeof res === 'object') {
+          const candidateObj =
+            res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : res;
+          const extracted: Record<string, any> = {};
+          Object.entries(candidateObj).forEach(([k, v]: [string, any]) => {
+            if (
+              k === 'summary' ||
+              k === 'stats' ||
+              k === 'order' ||
+              !v ||
+              typeof v !== 'object' ||
+              Array.isArray(v)
+            ) {
+              return;
+            }
+            if (
+              v.total !== undefined ||
+              v.total_parcel !== undefined ||
+              v.total_parcels !== undefined ||
+              v.delivered !== undefined ||
+              v.success !== undefined ||
+              v.success_parcel !== undefined ||
+              v.cancelled !== undefined ||
+              v.cancel !== undefined ||
+              v.cancel_parcel !== undefined ||
+              v.status !== undefined ||
+              v.error !== undefined
+            ) {
+              extracted[k] = v;
+            }
+          });
+          if (Object.keys(extracted).length > 0) {
+            courierSource = extracted;
+          }
+        }
+
+        const rawEntries: Array<{ label: string; rawObj: any }> = [];
+        if (Array.isArray(courierSource)) {
+          courierSource.forEach((c: any) => {
+            if (!c || typeof c !== 'object') return;
+            rawEntries.push({
+              label: String(c.courier || c.name || c.title || c.provider || c.key || 'Courier'),
+              rawObj: c,
+            });
+          });
+        } else if (courierSource && typeof courierSource === 'object') {
+          Object.entries(courierSource).forEach(([key, val]: [string, any]) => {
+            if (key === 'summary' || key === 'stats' || !val || typeof val !== 'object') return;
+            rawEntries.push({
+              label: String(val.name || val.courier || val.provider || key),
+              rawObj: val,
+            });
+          });
+        }
+
+        // Process at most 1 working result per canonical provider; track failed/rate-limited ones for failover
+        const siteFailedProviders = new Set<string>();
+        rawEntries.forEach(({ label, rawObj }) => {
+          const providerKey = getCanonicalCourierProvider(label);
+          const failCheck = isFailedCourierEntry(rawObj);
+
+          if (failCheck.failed) {
+            if (!resolvedByProvider.has(providerKey)) {
+              siteFailedProviders.add(providerKey);
+              failedProviderReasons.set(providerKey, failCheck.reason);
+              setCourierCooldown(site.id, providerKey, failCheck.reason, failCheck.isLimit);
+            }
+            return;
+          }
+
+          clearCourierCooldown(site.id, providerKey);
+          const { t, d, x, r } = parseCourierCounts(rawObj);
+          const parsedItem: CourierHistoryBreakdown = {
+            courier: label,
+            total: t,
+            delivered: d,
+            cancelled: x,
+            successRate: r ?? (t > 0 ? Math.round((d / t) * 100) : undefined),
+          };
+
+          const existing = resolvedByProvider.get(providerKey);
+          // Only keep 1 entry per provider (never double-count 2 accounts of the same provider)
+          if (!existing || (existing.total === 0 && parsedItem.total > 0)) {
+            resolvedByProvider.set(providerKey, parsedItem);
+            activeProvidersToRetry.delete(providerKey);
+            failedProviderReasons.delete(providerKey);
           }
         });
-        if (Object.keys(extracted).length > 0) {
-          courierSource = extracted;
+
+        siteFailedProviders.forEach((pk) => {
+          if (!resolvedByProvider.has(pk)) {
+            activeProvidersToRetry.add(pk);
+          }
+        });
+
+        if (!fallbackSummary && (topCounts.t > 0 || topCounts.d > 0 || topCounts.x > 0)) {
+          fallbackSummary = topCounts;
+        }
+
+        const rawEvents = Array.isArray(res.history)
+          ? res.history
+          : Array.isArray(res.events)
+          ? res.events
+          : Array.isArray(res.logs)
+          ? res.logs
+          : [];
+        if (collectedEvents.length === 0 && rawEvents.length > 0) {
+          collectedEvents = rawEvents.map((ev: any) => ({
+            date: ev.date || ev.created_at || ev.time || '',
+            status: ev.status || ev.courier_status || ev.title || '',
+            note: ev.note || ev.message || ev.description || '',
+            trackingCode: ev.tracking_code || ev.consignment_id || '',
+            deliveryAmount: parseOptionalNumber(ev.delivery_amount ?? ev.deliveryAmount),
+          }));
+        }
+
+        if (!updatedOrderResult && siteIdx === 0) {
+          const maybeUpdated = res.order
+            ? normalizePluginOrder(res.order, order, site)
+            : order &&
+              (res.courier_status !== undefined ||
+                res.courierStatus !== undefined ||
+                res.delivery_amount !== undefined ||
+                res.deliveryAmount !== undefined)
+            ? normalizePluginOrder(res, order, site)
+            : undefined;
+          if (maybeUpdated) {
+            remember(maybeUpdated);
+            updatedOrderResult = maybeUpdated;
+          }
+        }
+
+        const hasUsefulFromSite =
+          resolvedByProvider.size > 0 ||
+          topCounts.t > 0 ||
+          collectedEvents.length > 0 ||
+          updatedOrderResult !== undefined ||
+          res.success === true;
+
+        if (hasUsefulFromSite) {
+          anySiteResponded = true;
+          anySuccessFlag = true;
+          if (res.message) lastMessage = String(res.message);
+          clearCourierCooldown(site.id, '__all__');
+          siteHandled = true;
+          break; // Stop trying alias endpoints on this same site!
+        }
+
+        if (rawEntries.length > 0 && siteFailedProviders.size > 0) {
+          // Plugin responded, but its courier APIs failed/rate-limited -> fail over to next site immediately
+          siteHandled = true;
+          lastHistErr = Array.from(failedProviderReasons.values()).join(' | ');
+          break;
+        }
+      } catch (e: any) {
+        siteErrorMsg = String(e?.message || '');
+        lastHistErr = siteErrorMsg;
+        // CRITICAL: Only try the next alias URL on 404 (missing route).
+        // On rate-limit / 429 / quota / server error, stop immediately so we don't burn API limits by hammering 8 endpoints!
+        if (!isMissingEndpointError(siteErrorMsg)) {
+          setCourierCooldown(site.id, '__all__', siteErrorMsg, isLimitOrBlockedError(siteErrorMsg));
+          break;
         }
       }
-
-      if (Array.isArray(courierSource)) {
-        courierSource.forEach((c: any) => {
-          const { t, d, x, r } = parseCourierCounts(c);
-          couriers.push({
-            courier: String(c.courier || c.name || c.title || 'Courier'),
-            total: t,
-            delivered: d,
-            cancelled: x,
-            successRate: r ?? (t > 0 ? Math.round((d / t) * 100) : undefined),
-          });
-        });
-      } else if (courierSource && typeof courierSource === 'object') {
-        Object.entries(courierSource).forEach(([key, val]: [string, any]) => {
-          if (key === 'summary' || key === 'stats' || !val || typeof val !== 'object') return;
-          const { t, d, x, r } = parseCourierCounts(val);
-          couriers.push({
-            courier: String(val.name || val.courier || key),
-            total: t,
-            delivered: d,
-            cancelled: x,
-            successRate: r ?? (t > 0 ? Math.round((d / t) * 100) : undefined),
-          });
-        });
-      }
-
-      if (totalParcels === 0 && couriers.length > 0) {
-        totalParcels = couriers.reduce((acc, c) => acc + c.total, 0);
-        deliveredParcels = couriers.reduce((acc, c) => acc + c.delivered, 0);
-        cancelledParcels = couriers.reduce((acc, c) => acc + c.cancelled, 0);
-      }
-
-      const rawRate = topCounts.r;
-      const successRate =
-        rawRate !== undefined
-          ? Math.round(rawRate)
-          : totalParcels > 0
-          ? Math.round((deliveredParcels / totalParcels) * 100)
-          : null;
-
-      const rawEvents = Array.isArray(res.history)
-        ? res.history
-        : Array.isArray(res.events)
-        ? res.events
-        : Array.isArray(res.logs)
-        ? res.logs
-        : [];
-      const events = rawEvents.map((ev: any) => ({
-        date: ev.date || ev.created_at || ev.time || '',
-        status: ev.status || ev.courier_status || ev.title || '',
-        note: ev.note || ev.message || ev.description || '',
-        trackingCode: ev.tracking_code || ev.consignment_id || '',
-        deliveryAmount: parseOptionalNumber(ev.delivery_amount ?? ev.deliveryAmount),
-      }));
-
-      const updatedOrder = res.order
-        ? normalizePluginOrder(res.order, order, site)
-        : order &&
-          (res.courier_status !== undefined ||
-            res.courierStatus !== undefined ||
-            res.delivery_amount !== undefined ||
-            res.deliveryAmount !== undefined)
-        ? normalizePluginOrder(res, order, site)
-        : undefined;
-
-      if (updatedOrder) remember(updatedOrder);
-
-      const hasUsefulData =
-        totalParcels > 0 ||
-        couriers.length > 0 ||
-        events.length > 0 ||
-        updatedOrder !== undefined ||
-        res.success === true;
-
-      if (hasUsefulData) {
-        return {
-          success: true,
-          phone: cleanPhone,
-          totalParcels,
-          deliveredParcels,
-          cancelledParcels,
-          successRate,
-          couriers,
-          events,
-          updatedOrder,
-          rawMessage: res.message,
-          fromPlugin: true,
-        };
-      }
-    } catch (e: any) {
-      lastHistErr = String(e?.message || '');
-      // try next endpoint pattern
     }
+
+    // If this site succeeded cleanly and no courier providers need retry, we are done in 1 call!
+    if (siteHandled && anySiteResponded && activeProvidersToRetry.size === 0) {
+      break;
+    }
+  }
+
+  const couriers = dedupeCouriersByProvider(Array.from(resolvedByProvider.values()));
+  let totalParcels = 0;
+  let deliveredParcels = 0;
+  let cancelledParcels = 0;
+
+  if (couriers.length > 0) {
+    totalParcels = couriers.reduce((acc, c) => acc + c.total, 0);
+    deliveredParcels = couriers.reduce((acc, c) => acc + c.delivered, 0);
+    cancelledParcels = couriers.reduce((acc, c) => acc + c.cancelled, 0);
+  } else if (fallbackSummary) {
+    totalParcels = fallbackSummary.t;
+    deliveredParcels = fallbackSummary.d;
+    cancelledParcels = fallbackSummary.x;
+  }
+
+  const rawRate = couriers.length === 0 ? fallbackSummary?.r : undefined;
+  const successRate =
+    rawRate !== undefined
+      ? Math.round(rawRate)
+      : totalParcels > 0
+      ? Math.round((deliveredParcels / totalParcels) * 100)
+      : null;
+
+  if (anySuccessFlag || totalParcels > 0 || couriers.length > 0 || collectedEvents.length > 0 || updatedOrderResult) {
+    const failedNote =
+      failedProviderReasons.size > 0
+        ? Array.from(failedProviderReasons.entries())
+            .map(([p, r]) => `${p}: ${r}`)
+            .join(' | ')
+        : undefined;
+    return {
+      success: true,
+      phone: cleanPhone,
+      totalParcels,
+      deliveredParcels,
+      cancelledParcels,
+      successRate,
+      couriers,
+      events: collectedEvents,
+      updatedOrder: updatedOrderResult,
+      rawMessage: failedNote || lastMessage,
+      fromPlugin: true,
+    };
   }
 
   return {
@@ -2331,8 +2631,8 @@ export const pluginPeekHistory = async (phones: string[]): Promise<Record<string
     if (!m || !m.cached) return;
     const key = normalizePhoneKey(m.phone);
     if (!key) return;
-    const couriers: CourierHistoryBreakdown[] = (m.couriers || [])
-      .filter((c: any) => c.status === 'ok')
+    const rawCouriers: CourierHistoryBreakdown[] = (m.couriers || [])
+      .filter((c: any) => c.status === 'ok' && !isFailedCourierEntry(c).failed)
       .map((c: any) => ({
         courier: String(c.label || c.key || 'Courier'),
         total: Number(c.total) || 0,
@@ -2340,10 +2640,12 @@ export const pluginPeekHistory = async (phones: string[]): Promise<Record<string
         cancelled: Number(c.cancel) || 0,
         successRate: c.total ? Math.round((Number(c.success) * 100) / Number(c.total)) : undefined,
       }));
+    // Keep strictly 1 entry per canonical courier provider (avoid double-counting duplicate accounts)
+    const couriers = dedupeCouriersByProvider(rawCouriers);
     const sm = m.summary || {};
-    const t = Number(sm.total) || 0;
-    const d = Number(sm.success) || 0;
-    const x = Number(sm.cancel) || 0;
+    const t = couriers.length > 0 ? couriers.reduce((a, c) => a + c.total, 0) : Number(sm.total) || 0;
+    const d = couriers.length > 0 ? couriers.reduce((a, c) => a + c.delivered, 0) : Number(sm.success) || 0;
+    const x = couriers.length > 0 ? couriers.reduce((a, c) => a + c.cancelled, 0) : Number(sm.cancel) || 0;
     out[key] = {
       success: true,
       phone: String(m.phone || ''),
