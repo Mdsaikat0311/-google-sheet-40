@@ -329,48 +329,109 @@ export default function App() {
     } catch {}
   }, [courierHistoryMap]);
 
-  // Courier history already checked in the plugin (or on another device) shows up here automatically — no need to check again
+  const ordersRef = useRef<Order[]>(orders);
+  ordersRef.current = orders;
+  const isPeekingHistoryRef = useRef(false);
+  const peekHistoryTriggerRef = useRef<(() => void) | null>(null);
+
+  // Courier history already checked in the plugin (or on another device) shows up here automatically in real time (3s cache peek, zero courier API calls)
   useEffect(() => {
     if (!isPluginMode()) return;
     let cancelled = false;
+    const historySig = (r?: CourierHistoryResult | null) =>
+      r
+        ? `${r.totalParcels}/${r.deliveredParcels}/${r.cancelledParcels}/${r.successRate ?? ''}/${(r.couriers || [])
+            .map((c) => `${c.courier}:${c.total}:${c.delivered}:${c.cancelled}`)
+            .join(',')}`
+        : '';
+
     const run = async () => {
-      // only phones we do not know yet (limited), not every phone of every order again and again
+      if (isPeekingHistoryRef.current) return;
+      const currentOrders = ordersRef.current;
+      if (!currentOrders.length) return;
       const known = courierHistoryMapRef.current;
-      const phones = Array.from(
-        new Set(orders.slice(0, 600).map((o) => o.customerPhone).filter(Boolean))
-      ).filter((p) => {
-        const k = String(p).replace(/\D/g, '').slice(-10);
-        return !(known[k] && known[k].status === 'loaded');
-      }) as string[];
+
+      // Always re-check top 200 recent orders so updated cache values appear on cards within 3s,
+      // plus any still-unknown phones up to 600 unique phones total.
+      const phoneSet = new Set<string>();
+      for (const o of currentOrders.slice(0, 200)) {
+        const p = String(o.customerPhone || '').trim();
+        if (p) phoneSet.add(p);
+      }
+      if (phoneSet.size < 600) {
+        for (const o of currentOrders.slice(200, 600)) {
+          if (phoneSet.size >= 600) break;
+          const p = String(o.customerPhone || '').trim();
+          if (!p) continue;
+          const k = normalizePhoneKey(p);
+          if (!(k && known[k] && known[k].status === 'loaded')) {
+            phoneSet.add(p);
+          }
+        }
+      }
+      const phones = Array.from(phoneSet);
       if (!phones.length) return;
-      const found = await pluginPeekHistory(phones);
-      if (cancelled) return;
-      const keys = Object.keys(found);
-      if (!keys.length) return;
-      const sig = (r?: CourierHistoryResult | null) =>
-        r ? `${r.totalParcels}/${r.deliveredParcels}/${r.cancelledParcels}` : '';
-      setCourierHistoryMap((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        keys.forEach((k) => {
-          const cur = next[k];
-          if (cur && cur.status === 'loading') return;
-          if (cur && cur.status === 'loaded' && cur.data && sig(cur.data) === sig(found[k])) return;
-          next[k] = { status: 'loaded', data: found[k], updatedOrder: cur?.updatedOrder, checkedAt: Date.now() };
-          changed = true;
+
+      isPeekingHistoryRef.current = true;
+      try {
+        const found = await pluginPeekHistory(phones);
+        if (cancelled) return;
+        const keys = Object.keys(found);
+        if (!keys.length) return;
+        setCourierHistoryMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          keys.forEach((k) => {
+            const incoming = found[k];
+            const cur = next[k];
+            if (cur && cur.status === 'loading') return;
+            // Do not overwrite a richer local result with an empty 0/0/0 peek entry
+            if (
+              cur &&
+              cur.status === 'loaded' &&
+              cur.data &&
+              cur.data.totalParcels > 0 &&
+              incoming.totalParcels === 0 &&
+              (incoming.couriers || []).length === 0
+            ) {
+              return;
+            }
+            if (cur && cur.status === 'loaded' && cur.data && historySig(cur.data) === historySig(incoming)) {
+              return;
+            }
+            next[k] = {
+              status: 'loaded',
+              data: incoming,
+              updatedOrder: cur?.updatedOrder,
+              checkedAt: Date.now(),
+            };
+            changed = true;
+          });
+          return changed ? next : prev;
         });
-        return changed ? next : prev;
-      });
+      } finally {
+        isPeekingHistoryRef.current = false;
+      }
     };
-    run();
+
+    peekHistoryTriggerRef.current = () => {
+      if (!document.hidden) void run();
+    };
+    void run();
     const t = setInterval(() => {
-      if (!document.hidden) run();
-    }, 60000);
+      if (!document.hidden) void run();
+    }, 3000);
     return () => {
       cancelled = true;
+      peekHistoryTriggerRef.current = null;
       clearInterval(t);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (orders.length > 0) {
+      peekHistoryTriggerRef.current?.();
+    }
   }, [orders.length]);
 
   // Unentered Steadfast orders count (for sidebar and bottom bar badges)
@@ -1518,21 +1579,101 @@ export default function App() {
         throw ordersSettled.reason;
       }
 
-      // Background poll and nothing changed on the website -> leave the screen alone.
-      // (The courier lists are only re-read now and then, or when an order changed.)
+      const computeCourierSig = (cr: CourierTabResult) => {
+        const sigOf = (l: Order[]) =>
+          l
+            .map(
+              (o) =>
+                `${o.pluginSiteId || 'main'}:${o.id}:${o.rowIndex}:${o.status || ''}:${o.amount ?? ''}:${o.courierStatus || ''}:${o.trackingCode || ''}:${o.deliveryAmount ?? ''}:${o.deliveryCharge ?? ''}:${o.deliveryStatus || ''}:${o.steadfastStatus || ''}`
+            )
+            .join(',');
+        const cSig = (cr.couriers || [])
+          .map((c) => `${c.siteId || ''}:${c.key}:${c.label}:${c.ready}`)
+          .join(',');
+        return sigOf(cr.readyToDelivery) + '|' + sigOf(cr.todayEntry) + '|' + cSig;
+      };
+
+      const buildCourierMetaMap = (cr: CourierTabResult | null) => {
+        const map = new Map<string, Order>();
+        if (cr?.fromPluginEndpoint) {
+          cr.readyToDelivery.forEach((co) => {
+            map.set(getOrderCompositeKey(co), { ...co, courierTab: 'ready_to_delivery' });
+            if (co.rowIndex) map.set(`${co.pluginSiteId || 'main'}::row::${co.rowIndex}`, { ...co, courierTab: 'ready_to_delivery' });
+          });
+          cr.todayEntry.forEach((co) => {
+            map.set(getOrderCompositeKey(co), { ...co, courierTab: 'today_entry' });
+            if (co.rowIndex) map.set(`${co.pluginSiteId || 'main'}::row::${co.rowIndex}`, { ...co, courierTab: 'today_entry' });
+          });
+        }
+        return map;
+      };
+
+      // Background poll and nothing changed in /orders delta -> still check courier lists every 3s
       if (silent && ordersSettled.value.changed === false) {
-        if (Date.now() - lastCourierFetchRef.current > 30000) {
+        if (Date.now() - lastCourierFetchRef.current >= 2800) {
           lastCourierFetchRef.current = Date.now();
           try {
             const cr = await pluginGetCourierOrders();
-            const sigOf = (l: Order[]) => l.map((o) => `${o.rowIndex}:${o.courierStatus}:${o.trackingCode}`).join(',');
-            const cSig = (cr.couriers || [])
-              .map((c) => `${c.siteId || ''}:${c.key}:${c.label}:${c.ready}`)
-              .join(',');
-            const sig = sigOf(cr.readyToDelivery) + '|' + sigOf(cr.todayEntry) + '|' + cSig;
+            const filteredCr: CourierTabResult = {
+              ...cr,
+              readyToDelivery: cr.readyToDelivery.filter((o) => !isRecentlyDeletedOrder(o)),
+              todayEntry: cr.todayEntry.filter((o) => !isRecentlyDeletedOrder(o)),
+            };
+            const sig = computeCourierSig(filteredCr);
             if (sig !== courierSigRef.current) {
               courierSigRef.current = sig;
-              await refreshPluginCourierTab();
+              const cMap = buildCourierMetaMap(filteredCr);
+              const now = Date.now();
+              let updatedOrdersSnapshot = ordersRef.current;
+              setOrders((prevOrders) => {
+                let anyOrderChanged = false;
+                const next = prevOrders.map((localOrder) => {
+                  const key = getOrderCompositeKey(localOrder);
+                  const recent =
+                    recentUpdatesRef.current.get(key) ||
+                    (!localOrder.pluginSiteId ? recentUpdatesRef.current.get(localOrder.id) : undefined);
+                  const hasRecentUpdate = recent && now - recent.time < 20000;
+                  if (hasRecentUpdate) return localOrder;
+
+                  const courierInfo =
+                    cMap.get(key) ||
+                    (localOrder.rowIndex
+                      ? cMap.get(`${localOrder.pluginSiteId || 'main'}::row::${localOrder.rowIndex}`)
+                      : undefined);
+                  if (!courierInfo) return localOrder;
+
+                  let updated: Order | null = null;
+                  const patch = <K extends keyof Order>(field: K, val: Order[K]) => {
+                    if (val !== undefined && val !== '' && localOrder[field] !== val) {
+                      if (!updated) updated = { ...localOrder };
+                      updated[field] = val;
+                    }
+                  };
+                  patch('courierTab', courierInfo.courierTab);
+                  patch('trackingCode', courierInfo.trackingCode);
+                  patch('courierStatus', courierInfo.courierStatus);
+                  patch('deliveryAmount', courierInfo.deliveryAmount);
+                  patch('deliveryCharge', courierInfo.deliveryCharge);
+                  patch('deliveryStatus', courierInfo.deliveryStatus);
+                  if (courierInfo.steadfastStatus && courierInfo.steadfastStatus !== 'No Sellect') {
+                    patch('steadfastStatus', courierInfo.steadfastStatus);
+                  }
+                  if (updated) {
+                    anyOrderChanged = true;
+                    return updated;
+                  }
+                  return localOrder;
+                });
+                if (anyOrderChanged) {
+                  updatedOrdersSnapshot = next;
+                  return next;
+                }
+                return prevOrders;
+              });
+              setPluginCourierTab((prev) => {
+                if (!filteredCr.fromPluginEndpoint && prev?.fromPluginEndpoint) return prev;
+                return reconcileCourierTabWithOrders(filteredCr, updatedOrdersSnapshot);
+              });
             }
           } catch {}
         }
@@ -1561,17 +1702,16 @@ export default function App() {
           }
         : null;
 
-      const courierMetaMap = new Map<string, Order>();
-      if (filteredCourierResult?.fromPluginEndpoint) {
-        filteredCourierResult.readyToDelivery.forEach((co) => {
-          courierMetaMap.set(getOrderCompositeKey(co), { ...co, courierTab: 'ready_to_delivery' });
-          if (co.rowIndex) courierMetaMap.set(`${co.pluginSiteId || 'main'}::row::${co.rowIndex}`, { ...co, courierTab: 'ready_to_delivery' });
-        });
-        filteredCourierResult.todayEntry.forEach((co) => {
-          courierMetaMap.set(getOrderCompositeKey(co), { ...co, courierTab: 'today_entry' });
-          if (co.rowIndex) courierMetaMap.set(`${co.pluginSiteId || 'main'}::row::${co.rowIndex}`, { ...co, courierTab: 'today_entry' });
-        });
+      let courierSigChanged = false;
+      if (filteredCourierResult) {
+        const nextSig = computeCourierSig(filteredCourierResult);
+        if (nextSig !== courierSigRef.current) {
+          courierSigChanged = true;
+          courierSigRef.current = nextSig;
+        }
       }
+
+      const courierMetaMap = buildCourierMetaMap(filteredCourierResult);
 
       if (pluginActive || visibleRemoteOrders.length > 0) {
         let finalMergedOrders: Order[] = [];
@@ -1596,13 +1736,20 @@ export default function App() {
 
             if (courierInfo) {
               merged.courierTab = courierInfo.courierTab || merged.courierTab;
-              if (!merged.trackingCode && courierInfo.trackingCode) merged.trackingCode = courierInfo.trackingCode;
-              if (!merged.courierStatus && courierInfo.courierStatus) merged.courierStatus = courierInfo.courierStatus;
-              if (merged.deliveryAmount === undefined && courierInfo.deliveryAmount !== undefined) {
+              if (courierInfo.trackingCode && (courierSigChanged || !merged.trackingCode)) {
+                merged.trackingCode = courierInfo.trackingCode;
+              }
+              if (courierInfo.courierStatus && (courierSigChanged || !merged.courierStatus)) {
+                merged.courierStatus = courierInfo.courierStatus;
+              }
+              if (courierInfo.deliveryAmount !== undefined && (courierSigChanged || merged.deliveryAmount === undefined)) {
                 merged.deliveryAmount = courierInfo.deliveryAmount;
               }
-              if (merged.deliveryCharge === undefined && courierInfo.deliveryCharge !== undefined) {
+              if (courierInfo.deliveryCharge !== undefined && (courierSigChanged || merged.deliveryCharge === undefined)) {
                 merged.deliveryCharge = courierInfo.deliveryCharge;
+              }
+              if (courierInfo.deliveryStatus && (courierSigChanged || !merged.deliveryStatus)) {
+                merged.deliveryStatus = courierInfo.deliveryStatus;
               }
               if (courierInfo.steadfastStatus && merged.steadfastStatus === 'No Sellect') {
                 merged.steadfastStatus = courierInfo.steadfastStatus;

@@ -466,26 +466,32 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
     onSyncSheetRef.current = onSyncSheet;
   }, [onSyncSheet]);
 
+  const isRefreshingCourierRef = useRef(false);
+
   const refreshPluginCourierLists = async () => {
-    if (!isPluginMode()) return;
+    if (!isPluginMode() || isRefreshingCourierRef.current) return;
+    isRefreshingCourierRef.current = true;
     try {
       const res = await pluginGetCourierOrders();
       setLocalPluginCourierTab(res);
       onUpdatePluginCourierTab?.(res);
     } catch {
       // keep fallback classification from orders
+    } finally {
+      isRefreshingCourierRef.current = false;
     }
   };
 
-  // Real-time read: silently sync orders & plugin courier lists every 15 seconds and on window focus
+  // Real-time read: silently sync orders & plugin courier lists every 3 seconds and on window focus
   useEffect(() => {
     onSyncSheetRef.current(true);
     refreshPluginCourierLists();
 
     const interval = setInterval(() => {
+      if (document.hidden) return;
       onSyncSheetRef.current(true);
       refreshPluginCourierLists();
-    }, 15000);
+    }, 3000);
 
     const onFocus = () => {
       onSyncSheetRef.current(true);

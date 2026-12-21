@@ -2621,43 +2621,59 @@ export const pluginPeekHistory = async (phones: string[]): Promise<Record<string
   const sites = getActivePluginSites();
   const uniq = Array.from(new Set(phones.map((p) => String(p || '').trim()).filter(Boolean))).slice(0, 600);
   if (!sites.length || !uniq.length) return out;
-  let res: any;
-  try {
-    res = await pluginFetch('history/peek', 'POST', { phones: uniq }, sites[0]);
-  } catch {
-    return out; // plugin older than 1.9.0
-  }
-  Object.values(res?.map || {}).forEach((m: any) => {
-    if (!m || !m.cached) return;
-    const key = normalizePhoneKey(m.phone);
-    if (!key) return;
-    const rawCouriers: CourierHistoryBreakdown[] = (m.couriers || [])
-      .filter((c: any) => c.status === 'ok' && !isFailedCourierEntry(c).failed)
-      .map((c: any) => ({
-        courier: String(c.label || c.key || 'Courier'),
-        total: Number(c.total) || 0,
-        delivered: Number(c.success) || 0,
-        cancelled: Number(c.cancel) || 0,
-        successRate: c.total ? Math.round((Number(c.success) * 100) / Number(c.total)) : undefined,
-      }));
-    // Keep strictly 1 entry per canonical courier provider (avoid double-counting duplicate accounts)
-    const couriers = dedupeCouriersByProvider(rawCouriers);
-    const sm = m.summary || {};
-    const t = couriers.length > 0 ? couriers.reduce((a, c) => a + c.total, 0) : Number(sm.total) || 0;
-    const d = couriers.length > 0 ? couriers.reduce((a, c) => a + c.delivered, 0) : Number(sm.success) || 0;
-    const x = couriers.length > 0 ? couriers.reduce((a, c) => a + c.cancelled, 0) : Number(sm.cancel) || 0;
-    out[key] = {
-      success: true,
-      phone: String(m.phone || ''),
-      totalParcels: t,
-      deliveredParcels: d,
-      cancelledParcels: x,
-      successRate: t > 0 ? Math.round((d * 100) / t) : null,
-      couriers,
-      events: [],
-      fromPlugin: true,
-    };
+
+  const settled = await Promise.allSettled(
+    sites.map((site) => pluginFetch('history/peek', 'POST', { phones: uniq }, site))
+  );
+
+  settled.forEach((entry) => {
+    if (entry.status !== 'fulfilled') return; // plugin older than 1.9.0 or temporary site failure
+    const res = entry.value;
+    Object.values(res?.map || {}).forEach((m: any) => {
+      if (!m || !m.cached) return;
+      const key = normalizePhoneKey(m.phone);
+      if (!key) return;
+      const rawCouriers: CourierHistoryBreakdown[] = (m.couriers || [])
+        .filter((c: any) => c.status === 'ok' && !isFailedCourierEntry(c).failed)
+        .map((c: any) => ({
+          courier: String(c.label || c.key || 'Courier'),
+          total: Number(c.total) || 0,
+          delivered: Number(c.success) || 0,
+          cancelled: Number(c.cancel) || 0,
+          successRate: c.total ? Math.round((Number(c.success) * 100) / Number(c.total)) : undefined,
+        }));
+
+      const prev = out[key];
+      const mergedCouriers = dedupeCouriersByProvider(
+        prev ? [...prev.couriers, ...rawCouriers] : rawCouriers
+      );
+      const sm = m.summary || {};
+      const ownTotal = rawCouriers.length > 0 ? rawCouriers.reduce((a, c) => a + c.total, 0) : Number(sm.total) || 0;
+      const ownDelivered =
+        rawCouriers.length > 0 ? rawCouriers.reduce((a, c) => a + c.delivered, 0) : Number(sm.success) || 0;
+      const ownCancelled =
+        rawCouriers.length > 0 ? rawCouriers.reduce((a, c) => a + c.cancelled, 0) : Number(sm.cancel) || 0;
+
+      const t = mergedCouriers.length > 0 ? mergedCouriers.reduce((a, c) => a + c.total, 0) : Math.max(prev?.totalParcels || 0, ownTotal);
+      const d = mergedCouriers.length > 0 ? mergedCouriers.reduce((a, c) => a + c.delivered, 0) : Math.max(prev?.deliveredParcels || 0, ownDelivered);
+      const x = mergedCouriers.length > 0 ? mergedCouriers.reduce((a, c) => a + c.cancelled, 0) : Math.max(prev?.cancelledParcels || 0, ownCancelled);
+
+      if (!prev || t >= prev.totalParcels || mergedCouriers.length > prev.couriers.length) {
+        out[key] = {
+          success: true,
+          phone: String(m.phone || prev?.phone || ''),
+          totalParcels: t,
+          deliveredParcels: d,
+          cancelledParcels: x,
+          successRate: t > 0 ? Math.round((d * 100) / t) : null,
+          couriers: mergedCouriers,
+          events: [],
+          fromPlugin: true,
+        };
+      }
+    });
   });
+
   return out;
 };
 
