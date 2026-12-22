@@ -743,12 +743,13 @@ async function startServer() {
         if ((u.protocol !== 'http:' && u.protocol !== 'https:') || isBlockedHostname(u.hostname)) {
           return res.status(400).json({ success: false, message: 'Blocked redirect target' });
         }
+        const upstreamTimeoutMs = method === 'GET' ? 15000 : 25000;
         upstreamRes = await fetch(currentUrl, {
           method,
           headers,
           body: serializedBody,
           redirect: 'manual',
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(upstreamTimeoutMs),
         });
         if ([301, 302, 303, 307, 308].includes(upstreamRes.status)) {
           const loc = upstreamRes.headers.get('location');
@@ -773,9 +774,12 @@ async function startServer() {
       }
       return res.send(text);
     } catch (err: any) {
-      return res.status(502).json({
+      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      return res.status(isTimeout ? 504 : 502).json({
         success: false,
-        message: err?.name === 'TimeoutError' ? 'ওয়েবসাইট সাড়া দিতে দেরি করছে (Timeout)' : err?.message || 'ওয়েবসাইটে সংযোগ করা যায়নি',
+        message: isTimeout
+          ? 'ওয়েবসাইট সাড়া দিতে দেরি করছে (Timeout)'
+          : err?.message || 'ওয়েবসাইটে সংযোগ করা যায়নি',
       });
     }
   });

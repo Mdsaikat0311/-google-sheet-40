@@ -20,6 +20,7 @@ import { Order, Product } from '../types';
 import { getStoredListProductNames } from '../services/sheets';
 import {
   isPluginMode,
+  isPluginWriteInFlight,
   pluginGetCourierOrders,
   CourierTabResult,
   SharedCourierHistoryEntry,
@@ -482,16 +483,16 @@ export const SteadfastView: React.FC<SteadfastViewProps> = ({
     }
   };
 
-  // Real-time read: silently sync orders & plugin courier lists every 3 seconds and on window focus
+  // Real-time backup poll every 10s (App.tsx already polls every 4s and pushes updates here)
   useEffect(() => {
     onSyncSheetRef.current(true);
     refreshPluginCourierLists();
 
     const interval = setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || isPluginWriteInFlight()) return;
       onSyncSheetRef.current(true);
       refreshPluginCourierLists();
-    }, 3000);
+    }, 10000);
 
     const onFocus = () => {
       onSyncSheetRef.current(true);

@@ -65,6 +65,7 @@ import {
 import { Sidebar, MainTabType } from './components/Sidebar';
 import {
   isPluginMode,
+  isPluginWriteInFlight,
   pluginCheckCourierStatus,
   pluginCheckCourierHistory,
   pluginPeekHistory,
@@ -346,21 +347,21 @@ export default function App() {
         : '';
 
     const run = async () => {
-      if (isPeekingHistoryRef.current) return;
+      if (isPeekingHistoryRef.current || isPluginWriteInFlight()) return;
       const currentOrders = ordersRef.current;
       if (!currentOrders.length) return;
       const known = courierHistoryMapRef.current;
 
-      // Always re-check top 200 recent orders so updated cache values appear on cards within 3s,
-      // plus any still-unknown phones up to 600 unique phones total.
+      // Always re-check top 100 recent orders so updated cache values appear on cards promptly,
+      // plus any still-unknown phones up to 300 unique phones total (keeps WordPress hosting fast).
       const phoneSet = new Set<string>();
-      for (const o of currentOrders.slice(0, 200)) {
+      for (const o of currentOrders.slice(0, 100)) {
         const p = String(o.customerPhone || '').trim();
         if (p) phoneSet.add(p);
       }
-      if (phoneSet.size < 600) {
-        for (const o of currentOrders.slice(200, 600)) {
-          if (phoneSet.size >= 600) break;
+      if (phoneSet.size < 300) {
+        for (const o of currentOrders.slice(100, 600)) {
+          if (phoneSet.size >= 300) break;
           const p = String(o.customerPhone || '').trim();
           if (!p) continue;
           const k = normalizePhoneKey(p);
@@ -419,8 +420,8 @@ export default function App() {
     };
     void run();
     const t = setInterval(() => {
-      if (!document.hidden) void run();
-    }, 3000);
+      if (!document.hidden && !isPluginWriteInFlight()) void run();
+    }, 8000);
     return () => {
       cancelled = true;
       peekHistoryTriggerRef.current = null;
@@ -961,14 +962,15 @@ export default function App() {
     if (isPluginMode()) {
       syncWithSheet(spreadsheetId, accessToken, orderSheetTab, true);
     }
-    // Orders: a very small "what changed?" call every 3s (plugin mode). Google Sheet data (stock, profit,
-    // sources) changes rarely, so it is read once a minute instead of every 3 seconds.
+    // Orders: lightweight delta check every 4s (plugin mode), paused while user edits/updates/deletes.
+    // Google Sheet data (stock, profit, sources) changes rarely, so it is read once a minute.
     let tick = 0;
     const interval = setInterval(() => {
       if (document.hidden) return; // nobody is looking -> no work
+      if (isPluginWriteInFlight()) return; // give user writes 100% server priority
       tick++;
       const plugin = isPluginMode();
-      if (!plugin || tick % 20 === 0) {
+      if (!plugin || tick % 15 === 0) {
         loadListNamesLive(spreadsheetId, accessToken);
         loadSourcesLive(spreadsheetId, accessToken);
         loadSheet3StockLive(spreadsheetId);
@@ -977,7 +979,7 @@ export default function App() {
       if (plugin) {
         syncWithSheet(spreadsheetId, accessToken, orderSheetTab, true);
       }
-    }, isPluginMode() ? 3000 : 15000);
+    }, isPluginMode() ? 4000 : 15000);
 
     const onFocus = () => {
       loadListNamesLive(spreadsheetId, accessToken);
@@ -1608,9 +1610,9 @@ export default function App() {
         return map;
       };
 
-      // Background poll and nothing changed in /orders delta -> still check courier lists every 3s
+      // Background poll and nothing changed in /orders delta -> still check courier lists every ~6s
       if (silent && ordersSettled.value.changed === false) {
-        if (Date.now() - lastCourierFetchRef.current >= 2800) {
+        if (!isPluginWriteInFlight() && Date.now() - lastCourierFetchRef.current >= 5500) {
           lastCourierFetchRef.current = Date.now();
           try {
             const cr = await pluginGetCourierOrders();

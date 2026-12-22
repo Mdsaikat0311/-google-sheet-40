@@ -255,6 +255,39 @@ const emitSiteSyncStatuses = () => {
   }
 };
 
+type TransportPref = { useProxy: boolean; useRestRoute: boolean };
+const siteTransportCache = new Map<string, TransportPref>();
+const siteDeleteStrategyCache = new Map<string, 'post-delete' | 'delete' | 'post-action'>();
+let proxyUnavailable = false;
+let activePluginWrites = 0;
+let lastPluginWriteAt = 0;
+
+export const isPluginWriteInFlight = (): boolean =>
+  activePluginWrites > 0 || Date.now() - lastPluginWriteAt < 1500;
+
+const makePluginError = (msg: string, status?: number, code?: string, isTimeout?: boolean) => {
+  const err = new Error(msg) as Error & { status?: number; code?: string; isTimeout?: boolean };
+  if (status !== undefined) err.status = status;
+  if (code) err.code = code;
+  if (isTimeout) err.isTimeout = true;
+  return err;
+};
+
+const isJsonRestMissingRoute = (res: { status: number; data: any } | null): boolean => {
+  if (!res || (res.status !== 404 && res.status !== 405)) return false;
+  if (!res.data || typeof res.data !== 'object') return false;
+  return Boolean(res.data.code || res.data.message || res.data.error);
+};
+
+const isTransientFailure = (res: { ok: boolean; status: number } | null, err?: any): boolean => {
+  if (err) {
+    const m = String(err?.message || err || '');
+    return /timeout|abort|failed to fetch|network|load failed|timed out|দেরি করছে|সংযোগ/i.test(m);
+  }
+  if (!res || res.ok) return false;
+  return [408, 429, 502, 503, 504, 522, 524].includes(res.status);
+};
+
 const executePluginHttp = async (
   baseUrl: string,
   path: string,
@@ -263,51 +296,67 @@ const executePluginHttp = async (
   body: any,
   useProxy: boolean,
   useRestRoute: boolean
-): Promise<{ ok: boolean; status: number; rawText: string; data: any }> => {
+): Promise<{ ok: boolean; status: number; rawText: string; data: any; proxyMissing?: boolean }> => {
+  const isReadLike = method === 'GET' || path.startsWith('history/peek');
+  const timeoutMs = useProxy ? (isReadLike ? 18000 : 30000) : isReadLike ? 12000 : 25000;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   let res: Response;
-  if (useProxy) {
-    res = await fetch('/api/plugin-proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        baseUrl,
-        path,
-        apiKey,
-        method,
-        useRestRoute,
-        ...(method !== 'GET' && body !== undefined ? { body } : {}),
-      }),
-      cache: 'no-store',
-    });
-  } else {
-    let rawUrl: string;
-    if (useRestRoute) {
-      const qIdx = path.indexOf('?');
-      const routePart = qIdx >= 0 ? path.slice(0, qIdx) : path;
-      const queryPart = qIdx >= 0 ? path.slice(qIdx + 1) : '';
-      rawUrl = `${baseUrl}/?rest_route=${encodeURIComponent(`/aibd/v1/${routePart}`)}${
-        queryPart ? `&${queryPart}` : ''
-      }`;
+  try {
+    if (useProxy) {
+      res = await fetch('/api/plugin-proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl,
+          path,
+          apiKey,
+          method,
+          useRestRoute,
+          ...(method !== 'GET' && body !== undefined ? { body } : {}),
+        }),
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
     } else {
-      rawUrl = `${baseUrl}/wp-json/aibd/v1/${path}`;
+      let rawUrl: string;
+      if (useRestRoute) {
+        const qIdx = path.indexOf('?');
+        const routePart = qIdx >= 0 ? path.slice(0, qIdx) : path;
+        const queryPart = qIdx >= 0 ? path.slice(qIdx + 1) : '';
+        rawUrl = `${baseUrl}/?rest_route=${encodeURIComponent(`/aibd/v1/${routePart}`)}${
+          queryPart ? `&${queryPart}` : ''
+        }`;
+      } else {
+        rawUrl = `${baseUrl}/wp-json/aibd/v1/${path}`;
+      }
+      const url =
+        method === 'GET'
+          ? `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`
+          : rawUrl;
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'X-AIBD-Key': apiKey,
+      };
+      if (method !== 'GET' && body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+      }
+      res = await fetch(url, {
+        method,
+        headers,
+        body: method !== 'GET' && body !== undefined ? JSON.stringify(body) : undefined,
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
     }
-    const url =
-      method === 'GET'
-        ? `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`
-        : rawUrl;
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      'X-AIBD-Key': apiKey,
-    };
-    if (method !== 'GET' && body !== undefined) {
-      headers['Content-Type'] = 'application/json';
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+      throw makePluginError('ওয়েবসাইট সাড়া দিতে দেরি করছে (Timeout)', 504, 'timeout', true);
     }
-    res = await fetch(url, {
-      method,
-      headers,
-      body: method !== 'GET' && body !== undefined ? JSON.stringify(body) : undefined,
-      cache: 'no-store',
-    });
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   let rawText = '';
@@ -318,7 +367,14 @@ const executePluginHttp = async (
   } catch {
     /* non-JSON response */
   }
-  return { ok: res.ok, status: res.status, rawText, data };
+  const proxyMissing =
+    useProxy &&
+    (res.status === 404 || res.status === 405) &&
+    data === null;
+  if (proxyMissing) {
+    proxyUnavailable = true;
+  }
+  return { ok: res.ok, status: res.status, rawText, data, proxyMissing };
 };
 
 const pluginFetch = async (
@@ -333,118 +389,144 @@ const pluginFetch = async (
   if (!baseUrl || !apiKey) {
     const msg = 'ওয়েবসাইট URL বা প্লাগইন API Key সেট করা নেই';
     lastPluginError = msg;
-    throw new Error(msg);
+    throw makePluginError(msg, 400);
   }
 
-  // A write needs no cache reset: the next poll asks the plugin only for what changed (delta).
+  const isWrite = method !== 'GET' && !path.startsWith('history/peek') && !path.startsWith('ping');
+  if (isWrite) activePluginWrites++;
 
   const isMixedContent =
     typeof window !== 'undefined' &&
     window.location.protocol === 'https:' &&
     baseUrl.toLowerCase().startsWith('http://');
 
-  let attempt: { ok: boolean; status: number; rawText: string; data: any } | null = null;
-  let transportErr: any = null;
+  const isCreateOrder = method === 'POST' && (path === 'orders' || path === 'orders/');
+  const canRetryTransient = !isCreateOrder;
 
-  // 1. Try direct browser fetch first (unless http:// on https:// page)
-  if (!isMixedContent) {
-    try {
-      const directRes = await executePluginHttp(baseUrl, path, method, apiKey, body, false, false);
-      const isHtml200 = directRes.ok && directRes.rawText.trim() !== '' && directRes.data === null;
-      if (!isHtml200 && directRes.status !== 403 && directRes.status !== 404) {
-        attempt = directRes;
-      } else {
-        attempt = directRes;
+  const tryTransportSequence = async (): Promise<{
+    attempt: { ok: boolean; status: number; rawText: string; data: any } | null;
+    transportErr: any;
+  }> => {
+    const cachedPref = siteTransportCache.get(baseUrl);
+    const candidates: TransportPref[] = [];
+    const pushCandidate = (c: TransportPref) => {
+      if (c.useProxy && proxyUnavailable) return;
+      if (!c.useProxy && isMixedContent) return;
+      if (!candidates.some((x) => x.useProxy === c.useProxy && x.useRestRoute === c.useRestRoute)) {
+        candidates.push(c);
       }
-    } catch (err) {
-      // Network/CORS/preflight error -> fall through to server proxy
-      transportErr = err;
+    };
+
+    if (cachedPref) pushCandidate(cachedPref);
+    pushCandidate({ useProxy: false, useRestRoute: false });
+    pushCandidate({ useProxy: true, useRestRoute: false });
+    pushCandidate({ useProxy: true, useRestRoute: true });
+    pushCandidate({ useProxy: false, useRestRoute: true });
+
+    let attempt: { ok: boolean; status: number; rawText: string; data: any; proxyMissing?: boolean } | null = null;
+    let transportErr: any = null;
+
+    for (const pref of candidates) {
+      try {
+        const res = await executePluginHttp(baseUrl, path, method, apiKey, body, pref.useProxy, pref.useRestRoute);
+        if (res.proxyMissing) continue;
+
+        const isHtml200 = res.ok && res.rawText.trim() !== '' && res.data === null;
+        if (res.ok && !isHtml200) {
+          siteTransportCache.set(baseUrl, pref);
+          return { attempt: res, transportErr: null };
+        }
+
+        // Real WordPress REST JSON error (e.g. 400 validation, 401 bad key, 404 rest_no_route, 405) — don't spam other transports
+        if (!isHtml200 && res.data !== null && (res.status === 400 || res.status === 401 || res.status === 422 || isJsonRestMissingRoute(res))) {
+          return { attempt: res, transportErr: null };
+        }
+
+        attempt = res;
+        // If 403/500 came from a real JSON response and we already tried proxy, stop cleanly
+        if (res.status >= 500 && !pref.useProxy && proxyUnavailable) {
+          return { attempt: res, transportErr: null };
+        }
+      } catch (err: any) {
+        transportErr = err;
+        // On direct browser timeout when proxy is available, still allow one proxy try; otherwise stop on timeout
+        if (err?.isTimeout && (pref.useProxy || proxyUnavailable)) {
+          break;
+        }
+      }
+    }
+    return { attempt, transportErr };
+  };
+
+  try {
+    let { attempt, transportErr } = await tryTransportSequence();
+
+    // Single gentle retry on transient network/502/503/504/timeout hiccup
+    if (canRetryTransient && isTransientFailure(attempt, !attempt ? transportErr : undefined)) {
+      await new Promise((r) => setTimeout(r, 450));
+      const retry = await tryTransportSequence();
+      if (retry.attempt && (retry.attempt.ok || !attempt)) {
+        attempt = retry.attempt;
+        transportErr = retry.transportErr;
+      } else if (!attempt && retry.transportErr) {
+        transportErr = retry.transportErr;
+      }
+    }
+
+    if (!attempt) {
+      const msg =
+        transportErr?.message || 'ওয়েবসাইটে সংযোগ করা যায়নি (URL বা সার্ভার চেক করুন)';
+      lastPluginError = msg;
+      throw makePluginError(
+        msg,
+        transportErr?.status,
+        transportErr?.code,
+        Boolean(transportErr?.isTimeout)
+      );
+    }
+
+    const { ok, status, rawText, data } = attempt;
+    if (!ok) {
+      const msg =
+        (data && (data.message || data.error)) ||
+        (rawText ? rawText.replace(/<[^>]+>/g, ' ').trim().slice(0, 140) : '') ||
+        `HTTP ${status}`;
+      lastPluginError = msg;
+      throw makePluginError(
+        msg,
+        status,
+        data?.code ? String(data.code) : undefined,
+        status === 504 || /timeout|দেরি করছে/i.test(msg)
+      );
+    }
+
+    if (rawText.trim() !== '' && data === null) {
+      const msg = 'প্লাগইন থেকে সঠিক JSON ডাটা আসেনি (URL বা প্লাগইন সক্রিয় আছে কিনা দেখুন)';
+      lastPluginError = msg;
+      throw makePluginError(msg, status);
+    }
+
+    if (
+      data &&
+      typeof data === 'object' &&
+      data.success === false &&
+      !(Array.isArray(data.orders) && data.orders.length > 0)
+    ) {
+      const msg =
+        data.message ||
+        data.error ||
+        (Array.isArray(data.errors) && data.errors.length ? data.errors.join(' | ') : '') ||
+        'WooCommerce প্লাগইন অপারেশন ব্যর্থ হয়েছে';
+      lastPluginError = msg;
+      throw makePluginError(msg, status, data?.code ? String(data.code) : undefined);
+    }
+    return data;
+  } finally {
+    if (isWrite) {
+      activePluginWrites = Math.max(0, activePluginWrites - 1);
+      lastPluginWriteAt = Date.now();
     }
   }
-
-  // 2. Fallback to Express /api/plugin-proxy on CORS/network failure, mixed-content, 403, 404, or non-JSON HTML
-  const needsProxyRetry =
-    !attempt ||
-    (attempt.ok && attempt.rawText.trim() !== '' && attempt.data === null) ||
-    attempt.status === 403 ||
-    attempt.status === 404;
-
-  if (needsProxyRetry) {
-    try {
-      const proxyRes = await executePluginHttp(baseUrl, path, method, apiKey, body, true, false);
-      if (proxyRes.ok && proxyRes.data !== null) {
-        attempt = proxyRes;
-      } else if (proxyRes.status === 404 || (proxyRes.ok && proxyRes.data === null)) {
-        // 3. Fallback for WordPress Plain Permalinks (?rest_route=/aibd/v1/...)
-        const restRouteRes = await executePluginHttp(baseUrl, path, method, apiKey, body, true, true);
-        attempt = restRouteRes.ok && restRouteRes.data !== null ? restRouteRes : proxyRes;
-      } else if (!attempt || transportErr) {
-        attempt = proxyRes;
-      }
-    } catch (proxyErr) {
-      if (!attempt) {
-        const msg =
-          transportErr?.message ||
-          (proxyErr as any)?.message ||
-          'ওয়েবসাইটে সংযোগ করা যায়নি (URL বা সার্ভার চেক করুন)';
-        lastPluginError = msg;
-        throw new Error(msg);
-      }
-    }
-  }
-
-  // 4. Final fallback: direct browser ?rest_route= if proxy failed/was blocked and site is same/HTTPS
-  if (
-    !isMixedContent &&
-    (!attempt || !attempt.ok || (attempt.rawText.trim() !== '' && attempt.data === null))
-  ) {
-    try {
-      const directRestRes = await executePluginHttp(baseUrl, path, method, apiKey, body, false, true);
-      if (directRestRes.ok && directRestRes.data !== null) {
-        attempt = directRestRes;
-      }
-    } catch {
-      /* ignore fallback error and let original attempt/error propagate */
-    }
-  }
-
-  if (!attempt) {
-    const msg = transportErr?.message || 'ওয়েবসাইট থেকে উত্তর পাওয়া যায়নি';
-    lastPluginError = msg;
-    throw new Error(msg);
-  }
-
-  const { ok, status, rawText, data } = attempt;
-  if (!ok) {
-    const msg =
-      (data && (data.message || data.error)) ||
-      (rawText ? rawText.replace(/<[^>]+>/g, ' ').trim().slice(0, 140) : '') ||
-      `HTTP ${status}`;
-    lastPluginError = msg;
-    throw new Error(msg);
-  }
-
-  if (rawText.trim() !== '' && data === null) {
-    const msg = 'প্লাগইন থেকে সঠিক JSON ডাটা আসেনি (URL বা প্লাগইন সক্রিয় আছে কিনা দেখুন)';
-    lastPluginError = msg;
-    throw new Error(msg);
-  }
-
-  if (
-    data &&
-    typeof data === 'object' &&
-    data.success === false &&
-    !(Array.isArray(data.orders) && data.orders.length > 0)
-  ) {
-    const msg =
-      data.message ||
-      data.error ||
-      (Array.isArray(data.errors) && data.errors.length ? data.errors.join(' | ') : '') ||
-      'WooCommerce প্লাগইন অপারেশন ব্যর্থ হয়েছে';
-    lastPluginError = msg;
-    throw new Error(msg);
-  }
-  return data;
 };
 
 /** Last invoice list pushed to each site, so we only push when something changed. */
@@ -1405,21 +1487,76 @@ export const pluginDeleteOrder = async (
     return { success: false, message: 'WooCommerce অর্ডার আইডি পাওয়া যায়নি' };
   }
 
-  const attempts: Array<() => Promise<any>> = [
-    () => pluginFetch(`orders/${wooId}/delete`, 'POST', { force: false }, site),
-    () => pluginFetch(`orders/${wooId}`, 'DELETE', undefined, site),
-    () => pluginFetch(`orders/${wooId}?force=false`, 'DELETE', undefined, site),
-    () => pluginFetch(`orders/${wooId}`, 'POST', { status: 'trash', action: 'delete' }, site),
+  const baseUrl = normalizeSiteUrl(site.url || getPluginUrl());
+  const cachedStrategy = siteDeleteStrategyCache.get(baseUrl);
+  const strategies: Array<{
+    id: 'post-delete' | 'delete' | 'post-action';
+    run: () => Promise<any>;
+  }> = [
+    {
+      id: 'post-delete',
+      run: () => pluginFetch(`orders/${wooId}/delete`, 'POST', { force: false }, site),
+    },
+    {
+      id: 'delete',
+      run: () => pluginFetch(`orders/${wooId}?force=false`, 'DELETE', undefined, site),
+    },
+    {
+      id: 'post-action',
+      run: () => pluginFetch(`orders/${wooId}`, 'POST', { action: 'delete', force: false }, site),
+    },
   ];
 
+  // Try the site's previously working delete route first for 1-call instant deletes
+  const ordered = cachedStrategy
+    ? [
+        ...strategies.filter((s) => s.id === cachedStrategy),
+        ...strategies.filter((s) => s.id !== cachedStrategy),
+      ]
+    : strategies;
+
   let lastErr = '';
-  for (const attempt of attempts) {
+  for (const s of ordered) {
     try {
-      const res = await attempt();
+      const res = await s.run();
+      siteDeleteStrategyCache.set(baseUrl, s.id);
       orderCache.delete(getCacheKey(site.id, wooId));
       return { success: true, message: res?.message };
     } catch (e: any) {
-      lastErr = e?.message || String(e);
+      const status = Number(e?.status || 0);
+      const code = String(e?.code || '');
+      const msg = String(e?.message || e);
+      lastErr = msg;
+
+      // If delete timed out, verify whether WooCommerce actually already deleted/trashed the order
+      if (e?.isTimeout || status === 504 || /timeout|দেরি করছে/i.test(msg)) {
+        try {
+          const check = await pluginFetch(`orders/${wooId}`, 'GET', undefined, site);
+          const st = String(check?.order?.status || check?.status || '').toLowerCase();
+          if (st.includes('trash')) {
+            siteDeleteStrategyCache.set(baseUrl, s.id);
+            orderCache.delete(getCacheKey(site.id, wooId));
+            return { success: true };
+          }
+        } catch (verifyErr: any) {
+          if (Number(verifyErr?.status) === 404) {
+            siteDeleteStrategyCache.set(baseUrl, s.id);
+            orderCache.delete(getCacheKey(site.id, wooId));
+            return { success: true };
+          }
+        }
+        return { success: false, message: 'ওয়েবসাইট সাড়া দিতে দেরি করছে, একটু পর আবার চেষ্টা করুন' };
+      }
+
+      // Only try fallback delete routes when the current route doesn't exist / method blocked
+      const isRouteMissing =
+        status === 404 ||
+        status === 405 ||
+        code === 'rest_no_route' ||
+        /no route|not allowed|not found|method/i.test(msg);
+      if (!isRouteMissing) {
+        return { success: false, message: msg || 'WooCommerce থেকে অর্ডার ডিলিট করা যায়নি' };
+      }
     }
   }
 
