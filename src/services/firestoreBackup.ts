@@ -12,7 +12,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, isOfflineFirestoreError, OperationType } from './firebase';
 import { Order, Product, StockMovementLog } from '../types';
 import { PluginSiteConfig } from './plugin';
 import {
@@ -607,6 +607,10 @@ export const ensureUserWorkspaceDoc = async (
     try {
       snap = await getDoc(docRef);
     } catch (error) {
+      if (isOfflineFirestoreError(error)) {
+        console.warn('Firestore offline during workspace check; skipping cloud init for now.');
+        return false;
+      }
       handleFirestoreError(error, OperationType.GET, path);
     }
 
@@ -626,6 +630,10 @@ export const ensureUserWorkspaceDoc = async (
       track.lastHashes.workspace = JSON.stringify(payload);
       return true;
     } catch (error) {
+      if (isOfflineFirestoreError(error)) {
+        console.warn('Firestore offline during workspace create; will retry when online.');
+        return false;
+      }
       handleFirestoreError(error, OperationType.CREATE, path);
     }
   })();
@@ -650,6 +658,18 @@ export const hydrateUserWorkspaceFromFirestore = async (
   try {
     userSnap = await getDoc(userDocRef);
   } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      console.warn('Firestore offline during workspace load; continuing with local workspace data.');
+      return {
+        workspaceFound: false,
+        settings: {},
+        productGroups: null,
+        websites: null,
+        calendarDays: {},
+        orderOverrides: {},
+        manualOrders: [],
+      };
+    }
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 

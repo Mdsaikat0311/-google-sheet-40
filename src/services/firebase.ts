@@ -1,6 +1,14 @@
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
 import { getAuth, Auth } from 'firebase/auth';
-import { getFirestore, Firestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Firestore,
+  doc,
+  getDocFromServer,
+} from 'firebase/firestore';
 import { getAnalytics, isSupported as isAnalyticsSupported, Analytics } from 'firebase/analytics';
 import { getFirebaseConfig } from './firebaseConfig';
 
@@ -38,9 +46,37 @@ export const firebaseApp: FirebaseApp = !getApps().length
 
 export const auth: Auth = getAuth(firebaseApp);
 
-export const db: Firestore = config.firestoreDatabaseId
-  ? getFirestore(firebaseApp, config.firestoreDatabaseId)
-  : getFirestore(firebaseApp);
+function createFirestoreInstance(): Firestore {
+  const dbId = config.firestoreDatabaseId || undefined;
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      dbId
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        firebaseApp,
+        {
+          experimentalAutoDetectLongPolling: true,
+          ignoreUndefinedProperties: true,
+        },
+        dbId
+      );
+    } catch {
+      return dbId ? getFirestore(firebaseApp, dbId) : getFirestore(firebaseApp);
+    }
+  }
+}
+
+export const db: Firestore = createFirestoreInstance();
 
 export let analytics: Analytics | null = null;
 if (typeof window !== 'undefined' && config.measurementId) {
@@ -53,6 +89,17 @@ if (typeof window !== 'undefined' && config.measurementId) {
     .catch(() => {
       analytics = null;
     });
+}
+
+export function isOfflineFirestoreError(error: unknown): boolean {
+  const code = String((error as { code?: string })?.code || '');
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'unavailable' ||
+    /client is offline|could not reach cloud firestore|failed to get document because the client is offline|backend didn't respond/i.test(
+      msg
+    )
+  );
 }
 
 export function handleFirestoreError(
@@ -88,8 +135,8 @@ export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration. Firestore client is offline.');
+    if (isOfflineFirestoreError(error)) {
+      console.warn('Firestore connection check: client is currently offline or slow; continuing with local cache.');
     }
   }
 }
