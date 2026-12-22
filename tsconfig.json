@@ -24,5 +24,6 @@
     "resolveJsonModule": true,
     "types": ["vite/client"],
     "noEmit": true
-  }
+  },
+  "exclude": ["node_modules", "dist", "docs"]
 }
