@@ -258,7 +258,8 @@ const emitSiteSyncStatuses = () => {
 type TransportPref = { useProxy: boolean; useRestRoute: boolean };
 const siteTransportCache = new Map<string, TransportPref>();
 const siteDeleteStrategyCache = new Map<string, 'post-delete' | 'delete' | 'post-action'>();
-let proxyUnavailable = false;
+let proxyUnavailable =
+  typeof window !== 'undefined' && /\.github\.io$/i.test(window.location.hostname);
 let activePluginWrites = 0;
 let lastPluginWriteAt = 0;
 
@@ -298,7 +299,14 @@ const executePluginHttp = async (
   useRestRoute: boolean
 ): Promise<{ ok: boolean; status: number; rawText: string; data: any; proxyMissing?: boolean }> => {
   const isReadLike = method === 'GET' || path.startsWith('history/peek');
-  const timeoutMs = useProxy ? (isReadLike ? 18000 : 30000) : isReadLike ? 12000 : 25000;
+  const isFullPageRead = method === 'GET' && path.includes('page=');
+  const timeoutMs = useProxy
+    ? isReadLike && !isFullPageRead
+      ? 18000
+      : 30000
+    : isReadLike && !isFullPageRead
+    ? 12000
+    : 25000;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
@@ -807,9 +815,9 @@ const fetchAllSiteOrders = async (site: PluginSiteConfig): Promise<SiteState> =>
   const cursor = Number(first?.cursor ?? first?.data?.cursor) || 0;
   const bk = String(first?.bk ?? first?.data?.bk ?? '');
   const token = String(first?.token ?? first?.data?.token ?? '');
-  for (let p = 2; p <= pages; p += 3) {
+  for (let p = 2; p <= pages; p += 2) {
     const batch: Promise<any>[] = [];
-    for (let q = p; q < p + 3 && q <= pages; q++) {
+    for (let q = p; q < p + 2 && q <= pages; q++) {
       batch.push(pluginFetch(`orders?page=${q}&per=500`, 'GET', undefined, site));
     }
     const got = await Promise.all(batch);
